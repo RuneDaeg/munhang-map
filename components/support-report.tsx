@@ -48,8 +48,8 @@ export function SupportReport({ version, fileName, questions, sourcePages, busy 
       if (kind === 'json') setPrepared(true);
       const size = (new Blob([content]).size / 1024 / 1024).toFixed(1);
       setMessage(`${size} MB 파일 다운로드를 요청했습니다. 다운로드 폴더를 확인하세요. 아직 메일은 발송되지 않았습니다.${Number(size) >= 20 ? ' 파일이 큽니다. 메일 서비스의 첨부 용량 제한을 확인하세요.' : ''}`);
-    } catch {
-      setError('제보 파일을 만들지 못했습니다. 문항 분석이 끝났는지 확인하고 다시 시도해 주세요.');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '제보 파일을 만들지 못했습니다. 문항 분석이 끝났는지 확인하고 다시 시도해 주세요.');
     }
   }
 

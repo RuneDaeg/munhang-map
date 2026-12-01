@@ -48,7 +48,7 @@ import { enhanceQuestionsWithVision, getVisionStatus, openApiConnectionSettings,
 import { recognizeQuestionBatch, type BatchRecognitionProgress } from '@/lib/batch-recognition';
 import { receiveRecognition, resolveRecognition, type ReviewWorkspace } from '@/lib/recognition-merge';
 import { CaptureEditor } from '@/components/capture-editor';
-import { downloadReview, parseReview } from '@/lib/review-file';
+import { downloadReview, parseReview, MAX_REVIEW_FILE_BYTES, ReviewSizeError } from '@/lib/review-file';
 import type { QuestionCapture } from '@/lib/question-capture';
 import { normalizeQuestionText } from '@/lib/math-normalization';
 import { questionStructures } from '@/lib/question-content';
@@ -99,6 +99,7 @@ export default function Home() {
   const inputRef = useRef<HTMLInputElement>(null);
   const reviewInputRef = useRef<HTMLInputElement>(null);
   const [sourcePages, setSourcePages] = useState<string[]>([]);
+  const [sourcePdf, setSourcePdf] = useState<File | null>(null);
   const [editingCapture, setEditingCapture] = useState<number | null>(null);
   const [fileName, setFileName] = useState('예시 · 2026학년도 6월 모의평가_물리학Ⅰ.pdf');
   const [selected, setSelected] = useState(0);
@@ -245,6 +246,7 @@ export default function Home() {
         setAnalysisState(progress); setAnalysisProgress(progress.percent); setVisionProgress(progress.detail);
       });
       setPageCount(result.pageCount); setSourcePages(result.sourcePages); setStandards(result.catalog);
+      setSourcePdf(/\.pdf$/i.test(file.name) ? file : null);
       setWorkspace({ questions: result.questions, conflicts: [], recognitionNotice: '' });
       setFileName(file.name); setQualityWarning(result.qualityWarning); setIsDemo(false);
       setSelected(0); resetReviewView(); setEditingCapture(null);
@@ -288,7 +290,7 @@ export default function Home() {
 
   async function handleReviewFile(file: File) {
     if (operationRef.current || recognizingQuestion !== null || savingBank) return;
-    if (file.size > 80_000_000) { setError('검토 파일은 80MB 이하만 열 수 있습니다.'); return; }
+    if (file.size > MAX_REVIEW_FILE_BYTES) { setError('검토 파일은 80MB 이하만 열 수 있습니다.'); return; }
     operationRef.current = true; setAnalysisState(null); setAnalysisProgress(0);
     setStatus('analyzing'); setError(''); setLoadingFileName(file.name); setVisionProgress('저장한 캡처 범위를 불러오는 중');
     try {
@@ -301,6 +303,7 @@ export default function Home() {
       });
       setWorkspace({ questions, conflicts: [], recognitionNotice: '' });
       setStandards(catalog); setSourcePages(review.sourcePages); setFileName(review.fileName);
+      setSourcePdf(null);
       setPageCount(review.sourcePages.length); setSelected(0); resetReviewView(); setIsDemo(false); setQualityWarning(''); setStatus('ready');
       setEditingCapture(null); setVisionError(''); setBankMessage(''); setBatchProgress(null); setAnswerMessage('');
     } catch (reason) {
@@ -313,6 +316,17 @@ export default function Home() {
   function saveCaptureEdits(captures: QuestionCapture[]) {
     setQuestionData((questions) => questions.map((question, index) => index === editingCapture ? { ...question, questionCaptures: captures, type: question.type.replace(/\d+쪽/, `${captures[0].page}쪽`), sourcePageImage: sourcePages[captures[0].page - 1], captureReviewed: true, captureWarning: undefined, visualChoices:undefined, analysisWarning:question.visualChoices?.length?'캡처 범위를 변경했습니다. 그림 선택지는 수정된 문항 전체 캡처를 기준으로 확인하세요.':question.analysisWarning, visionEnhanced: false } : question));
     setEditingCapture(null);
+  }
+
+  function saveReviewFile() {
+    try {
+      try { downloadReview(fileName, checkedQuestions, sourcePages); }
+      catch (reason) {
+        if (!(reason instanceof ReviewSizeError)) throw reason;
+        if (!window.confirm('고화질 캡처를 포함하면 검토 파일이 80MB를 넘습니다. 편집 내용, 페이지 미리보기와 캡처 좌표만 저장할까요? 고화질 이미지는 내보내기에서 ZIP으로 따로 받을 수 있습니다.')) return;
+        downloadReview(fileName, checkedQuestions, sourcePages, { includeCaptureImages: false });
+      }
+    } catch (reason) { setError(reason instanceof Error ? reason.message : '검토 JSON을 저장하지 못했습니다.'); }
   }
 
   function updateSelectedStandard(code: string) {
@@ -650,7 +664,7 @@ export default function Home() {
                 <Button variant="outline" disabled={busy || isDemo || status !== 'ready' || !questionData.length} onClick={() => setAnswerOpen(true)}>정답 파일 연결</Button>
                 <Button variant="outline" title={isHwpx ? '이미지 판독에는 원본 PDF의 페이지 캡처가 필요합니다.' : undefined} disabled={busy || isDemo || isHwpx || status !== 'ready' || !questionData.length} onClick={() => void recognizeAllQuestions()}>{batchRunning ? <LoaderCircle className="animate-spin" /> : <Sparkles />}{batchRunning ? '전체 API 판독 중…' : '전체 문항 API 판독'}</Button>
                 <Button variant="outline" onClick={() => reviewInputRef.current?.click()} disabled={busy}>검토 파일 열기</Button>
-                <Button variant="outline" onClick={() => downloadReview(fileName, checkedQuestions, sourcePages)} disabled={busy || !canSaveReview}>검토 JSON 저장</Button>
+                <Button variant="outline" onClick={saveReviewFile} disabled={busy || !canSaveReview}>검토 JSON 저장</Button>
                 <Button variant="outline" onClick={() => void saveCurrentToBank()} disabled={busy || !canSaveReview || status !== 'ready'}>{savingBank ? <LoaderCircle className="animate-spin" /> : <FolderOpen />}{savingBank ? '문제함 저장 중…' : '문제함에 저장'}</Button>
                 <Button variant={isDemo ? 'outline' : 'default'} onClick={() => setExportOpen(true)} disabled={busy || !questionData.length}><Download /> 내보내기</Button>
               </div>
@@ -735,7 +749,7 @@ export default function Home() {
       {exportOpen && <ExportDialog fileName={fileName} questions={questionData} onClose={() => setExportOpen(false)} />}
       {bankOpen && <QuestionBank onClose={() => setBankOpen(false)} />}
       {answerOpen && <AnswerImportDialog questions={questionData} onApply={applyAnswers} onClose={() => setAnswerOpen(false)} />}
-      {editingCapture !== null && questionData[editingCapture] && <CaptureEditor key={editingCapture} question={questionData[editingCapture]} sourcePages={sourcePages} onClose={() => setEditingCapture(null)} onSave={saveCaptureEdits} />}
+      {editingCapture !== null && questionData[editingCapture] && <CaptureEditor key={editingCapture} question={questionData[editingCapture]} sourcePages={sourcePages} sourcePdf={sourcePdf} onClose={() => setEditingCapture(null)} onSave={saveCaptureEdits} />}
       <footer className="mx-auto flex max-w-[1540px] flex-col gap-2 px-6 pb-8 text-xs leading-5 text-muted-foreground sm:flex-row sm:justify-between">
         <span className="text-sm font-medium">제작자: 여광재(온양고등학교)<br /><a className="underline underline-offset-4 hover:text-foreground" href="https://github.com/RuneDaeg/munhang-map/blob/main/LICENSE" target="_blank" rel="noreferrer">MIT 라이선스</a></span>
         <span>성취기준 데이터: worksheet-grab · 2022 개정 교육과정</span>

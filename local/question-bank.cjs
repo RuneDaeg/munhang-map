@@ -64,7 +64,10 @@ function questionSnapshot(value, fileName) {
   if (!hwpx && (!Array.isArray(value.questionCaptures) || !value.questionCaptures.length || value.questionCaptures.length > 40)) throw new Error('저장할 문항 전체 캡처가 없습니다.');
   question.questionCaptures = (value.questionCaptures || []).map((capture) => {
     const box = capture?.box;
-    if (!Number.isInteger(capture?.page) || capture.page < 1 || capture.page > 200 || !Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite) || box[0] < 0 || box[1] < 0 || box[2] <= 0 || box[3] <= 0 || box[0] + box[2] > 1.000001 || box[1] + box[3] > 1.000001 || typeof capture.image !== 'string' || capture.image.length > 15000000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(capture.image)) throw new Error('문항 캡처의 페이지·범위·이미지가 올바르지 않습니다.');
+    if (!Number.isInteger(capture?.page) || capture.page < 1 || capture.page > 200 || !Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite) || box[0] < 0 || box[1] < 0 || box[2] <= 0 || box[3] <= 0 || box[0] + box[2] > 1.000001 || box[1] + box[3] > 1.000001) throw new Error('문항 캡처의 페이지·범위가 올바르지 않습니다.');
+    if (typeof capture.image !== 'string' || capture.image.length > 15_000_000 ||
+        !/^data:image\/(?:jpeg;base64,\/9j\/|png;base64,iVBORw0KGgo)[A-Za-z0-9+/]*={0,2}$/.test(capture.image) ||
+        (capture.image.length - capture.image.indexOf(',') - 1) % 4) throw new Error('문항 캡처 이미지가 올바르지 않습니다.');
     return { page: capture.page, box: [...box], image: capture.image };
   });
   question.visionEnhanced = value.visionEnhanced === true;

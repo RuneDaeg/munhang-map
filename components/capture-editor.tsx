@@ -5,7 +5,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { cropPage, type QuestionCapture } from '@/lib/question-capture';
+import { cropSavedRegion, type QuestionCapture } from '@/lib/question-capture';
+import { openPdfCaptureRenderer } from '@/lib/pdf-capture-renderer';
 import { dragCaptureBox, setCaptureEdge, validCaptureBox, type DragMode, type Point } from '@/lib/capture-editor';
 import type { CaptureBox } from '@/lib/pdf-layout';
 import type { AnalyzedQuestion } from '@/lib/pdf-analysis';
@@ -13,9 +14,10 @@ import { questionLabel } from '@/lib/question-context';
 
 type Region = { page: number; box: CaptureBox };
 
-export function CaptureEditor({ question, sourcePages, onClose, onSave }: {
+export function CaptureEditor({ question, sourcePages, sourcePdf, onClose, onSave }: {
   question: AnalyzedQuestion;
   sourcePages: string[];
+  sourcePdf: File | null;
   onClose: () => void;
   onSave: (captures: QuestionCapture[]) => void;
 }) {
@@ -58,7 +60,23 @@ export function CaptureEditor({ question, sourcePages, onClose, onSave }: {
     if (!regions.every((item) => validCaptureBox(item.box) && sourcePages[item.page - 1])) { setError('페이지와 캡처 영역을 확인해 주세요.'); return; }
     setSaving(true); setError('');
     try {
-      const captures = await Promise.all(regions.map(async (item) => ({ ...item, image: await cropPage(sourcePages[item.page - 1], item.box) })));
+      const stored = question.questionCaptures ?? [];
+      const captures: QuestionCapture[] = [];
+      let renderer: Awaited<ReturnType<typeof openPdfCaptureRenderer>> | undefined;
+      try {
+        for (const item of regions) {
+          const same = stored.find(c => c.page === item.page && c.box.every((value, index) => value === item.box[index]));
+          if (same) { captures.push(same); continue; }
+          let image: string;
+          if (sourcePdf) {
+            renderer ??= await openPdfCaptureRenderer(sourcePdf);
+            image = await renderer.render(item.page, item.box);
+          } else {
+            image = await cropSavedRegion(sourcePages[item.page - 1], item, stored);
+          }
+          captures.push({ ...item, image });
+        }
+      } finally { await renderer?.destroy(); }
       onSave(captures);
     } catch (reason) { setError(reason instanceof Error ? reason.message : '캡처를 저장하지 못했습니다.'); setSaving(false); }
   }
@@ -88,6 +106,7 @@ export function CaptureEditor({ question, sourcePages, onClose, onSave }: {
           <Button variant="outline" className="w-full" disabled={regions.length <= 1} onClick={() => { setRegions((items) => items.filter((_item, i) => i !== selected)); setSelected(0); }}>이 조각 삭제</Button>
           <Button variant="ghost" className="w-full" onClick={() => { setRegions(initial); setSelected(0); }}>수정 전 범위로 되돌리기</Button>
           <p className="text-sm leading-6 text-muted-foreground">저장하면 미리보기와 DOCX·HWPX 첨부에 반영됩니다. 문항 텍스트는 필요하면 저장 후 다시 판독하세요.</p>
+          {!sourcePdf && <p className="text-sm leading-6 text-muted-foreground">검토 파일에 저장된 캡처 안쪽은 기존 화질로 자릅니다. 그 밖으로 넓히면 저장된 페이지 미리보기의 해상도가 적용됩니다.</p>}
         </fieldset>
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

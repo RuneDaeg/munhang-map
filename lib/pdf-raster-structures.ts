@@ -207,8 +207,11 @@ export async function imageTextStructures(
     if (confirmed.some(prior=>prior.x>=area.x-.5 && prior.y>=area.y-.5 &&
       prior.x+prior.width<=area.x+area.width+.5 && prior.y+prior.height<=area.y+area.height+.5)) continue;
     const canvas = document.createElement('canvas');
-    canvas.width = Math.ceil(area.width * 2);
-    canvas.height = Math.ceil(area.height * 2);
+    // Large PDF pages can have a bounded preview. Sampling beyond its native
+    // resolution cannot recover table lines and would allocate a huge canvas.
+    const sampleScale = Math.min(2, image.width / pageWidth, image.height / pageHeight);
+    canvas.width = Math.max(1, Math.ceil(area.width * sampleScale));
+    canvas.height = Math.max(1, Math.ceil(area.height * sampleScale));
     const context = canvas.getContext('2d');
     if (!context) continue;
     context.drawImage(

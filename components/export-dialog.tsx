@@ -40,7 +40,9 @@ export function ExportDialog({ fileName, questions, onClose }: { fileName: strin
       <Button variant="outline" disabled={exporting || !questions.some(question => question.answer)} onClick={() => void save('answers')}><Download />정답 목록만 받기 · CSV (교사용)</Button>
       <section aria-labelledby="capture-export-heading" className="space-y-3 rounded-xl border bg-muted/40 p-4">
         <h3 id="capture-export-heading" className="font-semibold">캡처 이미지만 받기 · {captures.imageCount}장</h3>
-        <p className="text-sm leading-6 text-muted-foreground">문항 전체 캡처를 원본 화질 그대로 ZIP에 담습니다. 파일명에 PDF 이름·문항 번호·쪽수가 들어가며, 여러 장인 문항은 순서대로 모두 저장합니다. 이미지에 글자를 덧붙이거나 API를 다시 호출하지 않습니다.</p>
+        <p className="text-sm leading-6 text-muted-foreground">새로 불러온 PDF는 문항 영역을 최대 300ppi PNG로 캡처합니다. ZIP에는 저장된 이미지를 그대로 담고, 파일명에 PDF 이름·문항 번호·쪽수를 표시합니다.</p>
+        {questions.some(question => question.questionCaptures?.some(capture => capture.image.startsWith('data:image/jpeg;'))) &&
+          <p className="text-sm text-muted-foreground">선택한 문항에 미리보기 화질의 JPEG가 있습니다. 더 선명한 캡처가 필요하면 원본 PDF를 다시 불러오세요.</p>}
         <label htmlFor="capture-export-grouping" className="block text-sm font-semibold">캡처 이미지 구성</label>
         <NativeSelect id="capture-export-grouping" disabled={exporting} value={capturesGrouped ? 'standard' : 'single'} onChange={(event) => setCapturesGrouped(event.target.value === 'standard')} className="w-full">
           <NativeSelectOption value="standard">성취기준별 폴더 + 매핑 목록 · ZIP</NativeSelectOption>

@@ -1,6 +1,7 @@
 import { layoutPage, locateQuestions, type PageLayout, type PageText } from './pdf-layout';
 import { detectExamSubject, type ExamSubject } from './exam-subject';
-import { cropPage, type QuestionCapture } from './question-capture';
+import type { QuestionCapture } from './question-capture';
+import { createPdfCaptureRenderer, pdfCanvasSize } from './pdf-capture-renderer';
 import type { PDFPageProxy } from 'pdfjs-dist';
 import { pdfRules, structureQuestionRegion, type Rule } from './pdf-structures';
 import { countUnresolvedGlyphs, extractPositionedText } from './pdf-text';
@@ -110,6 +111,7 @@ export async function analyzePdf(file: File, onProgress?: (page: number, total: 
   // Retain embedded glyph data for outline verification; never persist it.
   // PDF.js otherwise releases font.data immediately after binding the font.
   const pdf = await pdfjs.getDocument({ data: source, fontExtraProperties: true }).promise;
+  const captureRenderer = createPdfCaptureRenderer(pdf);
   const pages: PageLayout[] = [];
   const geometry: Array<{ items: PageText[]; rules: Rule[]; images:PdfImageArea[]; rasterStructures:PdfStructure[]; mathWarnings:Array<{x:number;y:number}> }> = [];
   const pageImages: string[] = [];
@@ -152,11 +154,11 @@ export async function analyzePdf(file: File, onProgress?: (page: number, total: 
     const questionCaptures: QuestionCapture[] = [];
     const visualChoices: NonNullable<AnalyzedQuestion['visualChoices']> = [];
     const warnings: string[] = [];
-    for (const region of chunk.regions) questionCaptures.push({ ...region, image: await cropPage(pageImages[region.page - 1], region.box) });
     for (const region of chunk.regions) {
+      questionCaptures.push({ ...region, image: await captureRenderer.render(region.page, region.box) });
       const source=geometry[region.page-1],page=pages[region.page-1];
       for(const choice of locateVisualChoices(source.items,source.images,region.box,page.width,page.height))
-        visualChoices.push({...choice,page:region.page,image:await cropPage(pageImages[region.page-1],choice.box)});
+        visualChoices.push({...choice,page:region.page,image:await captureRenderer.render(region.page,choice.box)});
       if(source.mathWarnings.some(i=>i.x>=region.box[0]*page.width && i.x<(region.box[0]+region.box[2])*page.width && i.y>=region.box[1]*page.height && i.y<(region.box[1]+region.box[3])*page.height))
         warnings.push('분수·루트의 일부 배치를 확정하지 못했습니다. 원문과 대조해 주세요.');
     }
@@ -195,21 +197,24 @@ export async function analyzePdf(file: File, onProgress?: (page: number, total: 
     questions,
     sourcePages: pageImages,
   };
-  } finally { await pdf.destroy(); }
+  } finally { await captureRenderer.destroy(); }
 }
 
 async function renderPageCapture(page: PDFPageProxy) {
-  const viewport = page.getViewport({ scale: 2 });
+  const base = page.getViewport({ scale: 1 });
+  const { width, height, scale } = pdfCanvasSize(base.width, base.height, 2);
+  const viewport = page.getViewport({ scale });
   const canvas = document.createElement('canvas');
-  canvas.width = Math.ceil(viewport.width);
-  canvas.height = Math.ceil(viewport.height);
-  const context = canvas.getContext('2d', { alpha: false });
-  if (!context) return '';
-  await page.render({ canvasContext: context, viewport }).promise;
-  const image = canvas.toDataURL('image/jpeg', 0.9);
-  canvas.width = 1;
-  canvas.height = 1;
-  return image;
+  canvas.width = width;
+  canvas.height = height;
+  try {
+    const context = canvas.getContext('2d', { alpha: false });
+    if (!context) throw new Error('PDF 페이지 미리보기를 만들지 못했습니다.');
+    await page.render({ canvasContext: context, viewport }).promise;
+    return canvas.toDataURL('image/jpeg', 0.9);
+  } finally {
+    canvas.width = canvas.height = 1;
+  }
 }
 
 export function classifyQuestion(question: AnalyzedQuestion, catalog: StandardRecord[], subjectKey?: string): AnalyzedQuestion {

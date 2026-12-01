@@ -7,7 +7,11 @@ export type BankItem = { id: string; sourceFileName: string; savedAt: string; nu
 export type BankEntry = { id: string; revision: string; savedAt?: string; question: AnalyzedQuestion };
 
 async function bankRequest<T>(path = '', body?: unknown): Promise<T> {
-  const response = await fetch(`/api/question-bank${path}`, body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const json = body === undefined ? undefined : JSON.stringify(body);
+  if (path === '' && json && json.length * 3 > 80_000_000 && (json.length > 80_000_000 || new Blob([json]).size > 80_000_000)) {
+    throw new Error('캡처를 포함한 문제함 저장 용량이 80MB를 넘습니다. 원본 시험지를 나누어 불러와 주세요.');
+  }
+  const response = await fetch(`/api/question-bank${path}`, json === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: json });
   if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('내 문제함은 새 로컬 실행본에서 사용할 수 있습니다. 문항맵.command 또는 문항맵.bat로 실행해 주세요.');
   const result = await response.json() as { error?: string };
   if (!response.ok) throw new Error(result.error || '문제함 요청을 처리하지 못했습니다.');

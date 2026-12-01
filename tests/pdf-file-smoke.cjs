@@ -38,7 +38,10 @@ async function main() {
   // Diagnostic artifacts are local only; source PDFs never enter the repository.
   const sample = result.questions;
   for (const [index, question] of sample.entries()) {
-    for (const [part, capture] of question.questionCaptures.entries()) fs.writeFileSync(path.join(output, `q${index + 1}-${part + 1}.jpg`), Buffer.from(capture.image.split(',')[1], 'base64'));
+    for (const [part, capture] of question.questionCaptures.entries()) {
+      const extension = capture.image.startsWith('data:image/png;') ? 'png' : 'jpg';
+      fs.writeFileSync(path.join(output, `q${index + 1}-${part + 1}.${extension}`), Buffer.from(capture.image.split(',')[1], 'base64'));
+    }
   }
   fs.writeFileSync(path.join(output, 'page1.jpg'), Buffer.from(sample[0].sourcePageImage.split(',')[1], 'base64'));
   for (const [index, image] of result.sourcePages.entries()) fs.writeFileSync(path.join(output, `page${index + 1}.jpg`), Buffer.from(image.split(',')[1], 'base64'));

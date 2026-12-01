@@ -12,6 +12,38 @@ const question = { number: 1, type: 'test', text: '원문', standardCode: '[12�
 const input = (fileName = 'exam.pdf', questions = [question]) => ({ sourceFileName: fileName, sourceFingerprint: 'a'.repeat(64), questions, apiKey: 'must-not-save' });
 function fixture(t) { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'munhang-bank-test-')); t.after(() => fs.rmSync(root, { recursive: true, force: true })); return root; }
 
+test('PDF PNGs survive a bank restart and review round trip, sharing duplicate regions and visual choices', async t => {
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jM1cAAAAASUVORK5CYII=';
+  const region = { ...question.questionCaptures[0], image: png };
+  const visual = { ...region, label: '①' };
+  const root = fixture(t);
+  const bank = createQuestionBank(root);
+  bank.save(input('exam.pdf', [1, 2].map(number => ({ ...question, number, questionCaptures: [region], visualChoices: [visual] }))));
+  const reopened = createQuestionBank(root);
+  const selected = reopened.select(reopened.list().map(row => row.id));
+  const { serializeReview, parseReview } = require('../lib/review-file.ts');
+  const json = serializeReview('exam.pdf', selected, [image]);
+  const raw = JSON.parse(json);
+  assert.deepEqual(raw.captureImages, [png]);
+  assert.equal(raw.questions[1].regions[0].imageIndex, 0);
+  const reviewed = await parseReview(json);
+  for (const q of reviewed.questions) {
+    assert.deepEqual(q.questionCaptures, [region]);
+    assert.deepEqual(q.visualChoices, [visual]);
+    assert.equal(q.sourcePageImage, image);
+  }
+  const compact = JSON.parse(serializeReview('exam.pdf', selected, [image], { includeCaptureImages: false }));
+  assert.equal(compact.captureImages, undefined);
+  assert.deepEqual(compact.questions[0].regions, [{ page: 1, box: region.box }]);
+  assert.equal(compact.questions[0].text, question.text);
+  for (const invalid of ['file:///private.jpg', png.replace('image/png', 'image/svg+xml'), image.replace('image/jpeg','image/png')]) {
+    await assert.rejects(parseReview(JSON.stringify({ ...raw, captureImages: [invalid] })), /캡처 PNG/);
+    assert.throws(() => bank.save(input('exam.pdf', [{ ...question, questionCaptures: [{ ...region, image: invalid }] }])), /이미지/);
+  }
+  raw.questions[0].regions[0].imageIndex = 1;
+  await assert.rejects(parseReview(JSON.stringify(raw)), /이미지 번호/);
+});
+
 test('shared passage, own assessment and validation reasons survive bank and review round trips',async(t)=>{
   const root=fixture(t),context={assessmentText:'1. 개별 발문?',sharedPassage:{range:[1,3],text:'공유 지문',pages:[1]},mappingArea:'읽기',mappingReason:'발문 근거',validationFlags:[{code:'code_overused',message:'대조 필요'}]};
   createQuestionBank(root).save(input('context.pdf',[{...question,...context}]));

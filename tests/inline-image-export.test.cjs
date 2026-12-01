@@ -30,6 +30,18 @@ const formats = [
 ];
 
 for (const format of formats) {
+  test(`${format.name}: PDF question capture keeps original PNG pixels and a matching file name`, () => {
+    const q = { number: 1, text: '문항', standardCode: '', standard: '', domain: '', sourceFormat: 'pdf', questionCaptures: [{ page: 1, box: [0, 0, 1, 1], image }] };
+    const files = unzip(format.create([q]));
+    assert.deepEqual(files.get(format.media + 'question1.png'), png);
+    if (format.name === 'DOCX') {
+      assert.match(files.get('word/_rels/document.xml.rels').toString(), /Target="media\/question1\.png"/);
+      assert.match(files.get(format.xml).toString(), /<pic:cNvPr [^>]*name="question1\.png"/);
+    } else {
+      assert.match(files.get('Contents/content.hpf').toString(), /href="BinData\/question1\.png" media-type="image\/png"/);
+    }
+  });
+
   test(`${format.name}: PDF and legacy text keep marker-looking prose literal in paragraphs and table cells`, () => {
     for (const sourceFormat of ['pdf', undefined]) {
       const q = { number: 9, text: '그림 표기 [삽입 그림: diagram]\n:::table\n| 자료 | 설명 |\n| [삽입 그림: other] | 그대로 |\n:::', standardCode: '', standard: '', domain: '', sourceFormat };
