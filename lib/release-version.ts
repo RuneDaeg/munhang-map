@@ -11,7 +11,15 @@ export function compareReleaseVersion(current: string, latest: string) {
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i] ? 1 : -1;
   return 0;
 }
-export async function checkReleaseVersion(): Promise<ReleaseVersion> {
+let pending: Promise<ReleaseVersion> | undefined;
+
+export function checkReleaseVersion(): Promise<ReleaseVersion> {
+  // The header button can be pressed while the startup check is still running.
+  pending ??= fetchReleaseVersion().finally(() => { pending = undefined; });
+  return pending;
+}
+
+async function fetchReleaseVersion(): Promise<ReleaseVersion> {
   const response = await fetch('/api/version-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
   if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('이 실행 환경은 버전 확인을 지원하지 않습니다. GitHub 릴리스에서 확인해 주세요.');
   const value = await response.json();

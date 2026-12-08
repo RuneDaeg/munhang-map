@@ -74,7 +74,7 @@ test('timeout aborts the request and returns a recoverable error', async t => {
   global.setTimeout = callback => original(callback, 5);
   await assert.rejects(createReleaseChecker((_url, options) => new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(new Error('aborted')))))(), /시간이 초과/);
 });
-test('client sends only an empty manual POST and validates returned links', async t => {
+test('client sends an empty POST and validates returned links', async t => {
   const original = global.fetch; t.after(() => { global.fetch = original; });
   const result = { version: '0.7.14', checkedAt: new Date().toISOString(), releaseUrl: `${page}/tag/v0.7.14`, downloadUrl: null };
   global.fetch = async (url, options) => {
@@ -87,9 +87,30 @@ test('client sends only an empty manual POST and validates returned links', asyn
   global.fetch = async () => new Response('<html>old server</html>');
   await assert.rejects(checkReleaseVersion(), /지원하지/);
 });
-test('version control renders without making an automatic request', () => {
+test('overlapping startup and manual checks share a request and can retry after failure', async t => {
+  const original = global.fetch;
+  t.after(() => { global.fetch = original; });
+  let attempts = 0, fail;
+  global.fetch = () => {
+    attempts++;
+    return new Promise((_resolve, reject) => { fail = reject; });
+  };
+  const startup = checkReleaseVersion();
+  assert.equal(checkReleaseVersion(), startup);
+  assert.equal(attempts, 1);
+  fail(new TypeError('offline'));
+  await assert.rejects(startup, /offline/);
+  const retry = checkReleaseVersion();
+  assert.equal(attempts, 2);
+  fail(new TypeError('offline'));
+  await assert.rejects(retry, /offline/);
+});
+test('server rendering shows the manual control and defers the startup check to the browser', t => {
+  const original = global.fetch;
+  t.after(() => { global.fetch = original; });
+  global.fetch = () => assert.fail('unexpected request during server rendering');
   const React = require('react'), { renderToStaticMarkup } = require('react-dom/server');
   const { VersionCheck } = require('../components/version-check.tsx');
-  const html = renderToStaticMarkup(React.createElement(VersionCheck, { current: '0.7.14' }));
+  const html = renderToStaticMarkup(React.createElement(VersionCheck, { current: '0.7.14', autoCheck: true }));
   assert.match(html, /버전 확인/);
 });

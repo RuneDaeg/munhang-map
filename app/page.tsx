@@ -535,7 +535,7 @@ export default function Home() {
           ))}
         </ol>
         <div className="flex flex-1 justify-end gap-2">
-          <VersionCheck current={version} />
+          <VersionCheck current={version} autoCheck={localMode} />
           <Dialog>
             <DialogTrigger render={<Button variant="ghost" size="icon" aria-label="도움말" />}><CircleHelp /></DialogTrigger>
             <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md" showCloseButton={false}>
