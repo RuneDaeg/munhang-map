@@ -155,7 +155,7 @@ export async function analyzePdf(file: File, onProgress?: (page: number, total: 
     const visualChoices: NonNullable<AnalyzedQuestion['visualChoices']> = [];
     const warnings: string[] = [];
     for (const region of chunk.regions) {
-      questionCaptures.push({ ...region, image: await captureRenderer.render(region.page, region.box) });
+      questionCaptures.push(await captureRenderer.captureQuestion(region.page, region.box));
       const source=geometry[region.page-1],page=pages[region.page-1];
       for(const choice of locateVisualChoices(source.items,source.images,region.box,page.width,page.height))
         visualChoices.push({...choice,page:region.page,image:await captureRenderer.render(region.page,choice.box)});

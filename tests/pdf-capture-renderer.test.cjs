@@ -65,6 +65,59 @@ test('canvas allocations stay bounded for wide and tall user-unit pages', () => 
   assert.throws(() => pdfCanvasSize(Infinity, 700, 2), /크기/);
 });
 
+test('automatic question crops remove only a large white tail and manual boxes keep their full size', async t => {
+  const originalDocument = global.document;
+  t.after(() => { global.document = originalDocument; });
+  global.document = { createElement: () => canvas.createCanvas(1, 1) };
+  const box = [0.1, 0.2, 0.6, 0.5];
+  // The last choice is on row 110. On page 1 a very pale, single-pixel mark
+  // sits far below it at the right edge, separated by more than two white bands.
+  const pdf = {
+    getPage: async number => ({
+      pageNumber: number,
+      getViewport: ({ scale }) => ({ width: 200 * scale, height: 200 * scale }),
+      render: ({ canvasContext: ctx }) => {
+        const { width, height } = ctx.canvas;
+        ctx.fillStyle = 'white';
+        ctx.fillRect(0, 0, width, height);
+        if (number !== 3) {
+          ctx.fillStyle = '#000';
+          ctx.fillRect(20, 100, 60, 11);
+          ctx.fillStyle = '#fffffe';
+          ctx.fillRect(width - 1, number === 1 ? 264 : 339, 1, 1);
+        }
+        return { promise: Promise.resolve() };
+      },
+      cleanup() {},
+    }),
+    async destroy() {},
+  };
+  const renderer = createPdfCaptureRenderer(pdf);
+  try {
+    const trimmed = await renderer.captureQuestion(1, box);
+    const exact = await renderer.render(1, box);
+    assert.equal(trimmed.page, 1);
+    assert.deepEqual(trimmed.box.slice(0, 3), box.slice(0, 3));
+    assert.ok(Math.abs(trimmed.box[3] - (265 / (300 / 72) + 5) / 200) < 1e-8);
+    const image = await canvas.loadImage(trimmed.image);
+    const full = await canvas.loadImage(exact);
+    assert.equal(image.width, full.width);
+    assert.deepEqual([full.height, image.height], [417, 286]);
+    const ctx = canvas.createCanvas(image.width, image.height).getContext('2d');
+    ctx.drawImage(full, 0, 0);
+    const expected = ctx.getImageData(0, 0, image.width, image.height);
+    ctx.drawImage(image, 0, 0);
+    assert.deepEqual(ctx.getImageData(0, 0, image.width, image.height).data, expected.data);
+    assert.deepEqual([...ctx.getImageData(image.width - 1, 264, 1, 1).data], [255, 255, 254, 255]);
+    assert.deepEqual((await renderer.captureQuestion(1, [0, 0, 1, 1])).box, [0, 0, 1, 1]);
+    for (const number of [2, 3]) {
+      const capture = await renderer.captureQuestion(number, box);
+      assert.deepEqual(capture.box, box); // Ordinary margin or completely blank crop.
+      assert.equal(capture.image, await renderer.render(number, box));
+    }
+  } finally { await renderer.destroy(); }
+});
+
 test('oversized encodings retry from PDF and repeated regions reuse the PNG', async t => {
   const png = new Blob([canvas.createCanvas(1, 1).toBuffer('image/png')], { type: 'image/png' });
   const canvases = [];
