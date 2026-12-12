@@ -65,9 +65,21 @@
   button, select { font: inherit; }
 }
 
-.workspace-sidebar {
-  background: linear-gradient(160deg, oklch(.265 .065 251), oklch(.18 .04 254) 72%);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .08), 0 20px 50px rgb(22 38 63 / .12);
+/* Keep file actions together on a distinct surface above the review tools. */
+.source-toolbar {
+  background: linear-gradient(115deg, #15334a, #183e4e);
+}
+.source-toolbar .source-action {
+  border-color: rgb(255 255 255 / .38);
+  background: transparent;
+  color: white;
+}
+.source-toolbar .source-action:hover {
+  background: rgb(255 255 255 / .12);
+}
+.source-toolbar button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
 }
 
 .inspector-head {

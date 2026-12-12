@@ -36,6 +36,10 @@ async function main() {
     await context.route('**/*', async route => {
       const { origin: host, pathname } = new URL(route.request().url());
       if (host !== origin) { unexpected.push(host); return route.abort(); }
+      if (pathname === '/api/version-check') {
+        const { version } = require('../package.json');
+        return route.fulfill({json:{version, releaseUrl:`https://github.com/RuneDaeg/munhang-map/releases/tag/v${version}`, downloadUrl:null, checkedAt:new Date().toISOString()}});
+      }
       if (pathname === '/api/settings') return route.fulfill({ json: { status, providers: {openai:{label:'테스트',defaultModel:'mock',defaultInputPrice:0,defaultOutputPrice:0}}, connection:{provider:'openai',model:'mock'} } });
       if (pathname === '/api/recognize') {
         if (route.request().method() === 'GET') return route.fulfill({json:status});
@@ -65,13 +69,19 @@ async function main() {
     }
     await p.goto(origin);
     await expect(activeStep).toContainText('파일 불러오기');
+    await expect(p.getByRole('heading',{level:1,name:'시험지 작업실'})).toBeVisible();
+    await expect(p.locator('#document-security-warning')).toContainText('공통 지문 포함');
     await expect(button('내 시험지 불러오기')).toBeEnabled();
+    await expect(button('검토 파일 열기')).toBeEnabled();
+    await expect(button('내 문제함')).toBeEnabled();
+    await expect(button('전체 문항 API 판독')).toHaveCount(0);
     await button('도움말').click();
     await expect(p.getByRole('dialog')).toContainText('문항맵 사용법');
     await p.keyboard.press('Escape');
     await upload.setInputFiles(fixture);
     await expect(p.getByText('시험지 분석 완료',{exact:true})).toBeVisible();
     await expect(rows).toHaveCount(3);
+    await expect(button('원문 대조')).toHaveCount(0);
     await expect(activeStep).toContainText('문항 검토');
     const original = JSON.parse(await download('검토 JSON 저장'));
     assert.match(original.questions[0].text,/demoMotion/);
@@ -150,7 +160,51 @@ async function main() {
         standardCode:'',standard:'',domain:'고등학교 · 통합과학1',confidence:0}))};
     await reviewInput.setInputFiles({name:'synthetic.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(pdf))});
     await expect(rows).toHaveCount(2);
+    // Both questions have the same assessment text. They should share one
+    // standard card and offer separate keyboard-accessible review actions.
+    await p.setViewportSize({width:390,height:800});
+    await p.getByRole('tab',{name:'성취기준별 보기'}).click();
+    const standardCards = p.getByRole('tabpanel',{name:'성취기준별 보기'}).getByRole('article');
+    await expect(standardCards).toHaveCount(1);
+    await expect(standardCards).toContainText('연결 문항 2개');
+    await button('2번 검토하기').focus();
+    await p.keyboard.press('Enter');
+    await expect(rows).toHaveCount(2);
+    await expect(inspector).toHaveAttribute('aria-label','2번 문항 정보');
+    await expect(inspector).toBeFocused();
+    await button('문항 정보 닫기').focus();
+    await p.keyboard.press('Enter');
+    await expect(button('2번 문항 정보 보기')).toBeFocused();
+    await p.setViewportSize({width:1440,height:800});
+    console.log('PASS standard grouping, keyboard navigation on mobile');
     await button('1번 문항 정보 보기').click();
+    const compare = button('원문 대조');
+    await compare.click();
+    const comparison = p.getByRole('dialog', {name:'1번 원문 대조'});
+    const sourcePanel = comparison.getByRole('region', {name:'원문 캡처', exact:true});
+    const textPanel = comparison.getByRole('region', {name:'추출 내용', exact:true});
+    await expect(sourcePanel).toBeVisible();
+    await expect(textPanel).toContainText('앞 문장의 개념');
+    const capture = sourcePanel.getByRole('img');
+    const fitWidth = (await capture.boundingBox()).width;
+    await comparison.getByLabel('원문 확대').selectOption('200');
+    await expect.poll(async () => (await capture.boundingBox()).width).toBeGreaterThan(fitWidth * 1.8);
+    await p.keyboard.press('Escape');
+    await expect(compare).toBeFocused();
+    await p.setViewportSize({width:320,height:740});
+    await button('1번 문항 정보 보기').click();
+    await compare.click();
+    await expect(sourcePanel).toBeVisible();
+    await expect(textPanel).toBeHidden();
+    await comparison.getByRole('button',{name:'추출 내용',exact:true}).click();
+    await expect(textPanel).toBeVisible();
+    await expect(sourcePanel).toBeHidden();
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth),320);
+    await p.keyboard.press('Escape');
+    await expect(compare).toBeFocused();
+    await p.setViewportSize({width:1440,height:800});
+    assert.equal(sent,0);
+    console.log('PASS source comparison, zoom, narrow screen and keyboard focus');
     const api = button('이 문항만 API로 판독');
     await api.click();
     await expect.poll(()=>sent).toBe(1);
