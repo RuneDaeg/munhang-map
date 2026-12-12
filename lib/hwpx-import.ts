@@ -27,7 +27,8 @@ export type HwpxImage = { id: string; path: string; mimeType: string; dataUrl: s
 export type HwpxImportDocument = {
   format: 'hwpx'; text: string; plainText: string; blocks: HwpxBlock[];
   sections: Array<{ index: number; path: string; text: string; blocks: HwpxBlock[] }>;
-  images: HwpxImage[]; warnings: string[]; hasOriginalPageCaptures: false;
+  images: HwpxImage[]; warnings: string[]; extractionNotices: string[]; qualityWarnings: string[];
+  hasOriginalPageCaptures: false;
   notes: Array<{ kind: 'footnote' | 'endnote'; sectionPath: string; anchorParagraphId?: string; number?: number; text: string; plainText: string; blocks: HwpxBlock[] }>;
 };
 
@@ -574,7 +575,11 @@ async function bmpToPng(bytes: Uint8Array): Promise<Uint8Array | undefined> {
 export async function parseHwpx(input: ArrayBuffer | Uint8Array | Blob): Promise<HwpxImportDocument> {
   if (input instanceof Blob && input.size > LIMIT.archive) fail('압축 파일은 64 MB 이하여야 합니다.');
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input instanceof Blob ? await input.arrayBuffer() : input);
-  const zip = openZip(bytes), warnings = new Set<string>();
+  const zip = openZip(bytes), warnings = new Set<string>(), extractionNotices = new Set<string>();
+  function addExtractionNotice(message: string) {
+    extractionNotices.add(message);
+    warnings.add(message);
+  }
   if (!zip.has('mimetype') || decode(await zip.read('mimetype')).trim() !== 'application/hwp+zip')
     fail('HWPX 형식이 아닙니다. .hwp 파일은 한글에서 .hwpx로 저장해 주세요.');
   if (zip.names.some((name) => /(?:^|\/)(?:encryption|encrypted).*\.xml$/i.test(name))) fail('암호화된 문서는 지원하지 않습니다.');
@@ -720,7 +725,7 @@ export async function parseHwpx(input: ArrayBuffer | Uint8Array | Blob): Promise
         const alt = item.attrs.description ?? content(child(item, 'shapeComment') ?? { name: '', attrs: {}, children: [] });
         runs.push({ kind: 'image', imageId: id, alt });
         if (!imageIds.has(id)) warnings.add('일부 삽입 그림을 읽지 못했습니다. 원문과 대조해 주세요.');
-        else warnings.add('삽입 그림은 개별 이미지로 보존했습니다. 배치·자르기·회전은 원문과 다를 수 있습니다.');
+        else addExtractionNotice('삽입 그림은 개별 이미지로 보존했습니다. 배치·자르기·회전은 원문과 다를 수 있습니다.');
       } else if (name === 'autoNum') {
         // A body marker explicitly supplies a number. Do not infer numbering
         // from paragraph styles or treat page/table/equation counters as questions.
@@ -773,7 +778,7 @@ export async function parseHwpx(input: ArrayBuffer | Uint8Array | Blob): Promise
     const nested = cells.some((cell) => cell.blocks.some((block) => block.kind === 'table'));
     const viewBox = hwpxViewBox(cells);
     const spanLine = merged ? formatTableSpans(cells.filter(cell => cell.rowSpan > 1 || cell.colSpan > 1)) + '\n' : '';
-    if (viewBox) warnings.add('보기 표의 투명 배치 셀을 하나의 보기 상자로 정리했습니다. 원본 셀·문자·수식 정보는 보존했습니다.');
+    if (viewBox) addExtractionNotice('보기 표의 투명 배치 셀을 하나의 보기 상자로 정리했습니다. 원본 셀·문자·수식 정보는 보존했습니다.');
     if (nested || rows > 80 || columns > 16) warnings.add('중첩 표 또는 큰 표는 셀별 텍스트로 표시했습니다. 원문과 대조해 주세요.');
     const grid = Array.from({ length: rows }, () => Array.from({ length: columns }, () => ''));
     for (const cell of cells) grid[cell.row][cell.column] = cell.text;
@@ -795,7 +800,9 @@ export async function parseHwpx(input: ArrayBuffer | Uint8Array | Blob): Promise
   }
   const blocks = sections.flatMap((section) => section.blocks);
   if (!joinPlain(blocks).trim()) fail('가져올 수 있는 본문 텍스트가 없습니다.');
-  warnings.add('HWPX는 원문 페이지 캡처·쪽수·정확한 배치를 복원하지 않습니다. 한글 원문과 대조해 주세요.');
+  addExtractionNotice('HWPX는 원문 페이지 캡처·쪽수·정확한 배치를 복원하지 않습니다. 한글 원문과 대조해 주세요.');
   return { format: 'hwpx', blocks, sections, text: joinText(blocks), plainText: joinPlain(blocks), images, notes,
-    warnings: [...warnings], hasOriginalPageCaptures: false };
+    // Preserve the aggregate for existing import and verification tools.
+    warnings: [...warnings], extractionNotices: [...extractionNotices], qualityWarnings: [...warnings].filter(message => !extractionNotices.has(message)),
+    hasOriginalPageCaptures: false };
 }

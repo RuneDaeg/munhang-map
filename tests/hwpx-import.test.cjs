@@ -82,6 +82,9 @@ test('keeps unsupported native equations explicitly while converting supported m
   assert.equal(equations[1].script, 'MATRIX { a & b # c & d }');
   assert.match(result.text, /\[한글 수식: MATRIX/);
   assert.ok(result.warnings.some((warning) => warning.includes('한글 수식')));
+  assert.ok(result.qualityWarnings.some(warning => warning.includes('한글 수식')));
+  assert.ok(result.extractionNotices.some(notice => notice.includes('쪽수')));
+  assert.ok(result.qualityWarnings.every(warning => !result.extractionNotices.includes(warning)));
 });
 
 test('native math subset is bounded and refuses unsupported commands without guessing', () => {
@@ -125,6 +128,7 @@ test('exposes embedded raster bytes by safe image id without inventing source ca
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jM1cAAAAASUVORK5CYII=', 'base64');
   const result = await parseHwpx(zip(entries('<hp:p><hp:run><hp:t>1. 그림을 보시오.</hp:t><hp:pic><hc:img binaryItemIDRef="img1"/></hp:pic></hp:run></hp:p>', [['BinData/image1.png', png]])));
   assert.equal(result.images.length, 1);
+  assert.ok(result.extractionNotices.some(notice => notice.includes('개별 이미지로 보존')));
   assert.equal(result.images[0].dataUrl, `data:image/png;base64,${png.toString('base64')}`);
   assert.equal(result.blocks[0].runs[1].imageId, 'img1');
   assert.equal(result.hasOriginalPageCaptures, false);

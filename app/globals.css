@@ -34,28 +34,28 @@
 }
 
 :root {
-  --font-sans-stack: Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  --font-sans-stack: Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
   --font-mono-stack: "SFMono-Regular", Consolas, monospace;
-  --background: oklch(.975 .008 90);
-  --foreground: oklch(.205 .025 250);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(.205 .025 250);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(.205 .025 250);
-  --primary: oklch(.38 .105 245);
-  --primary-foreground: oklch(.99 0 0);
-  --secondary: oklch(.94 .012 90);
-  --secondary-foreground: oklch(.27 .03 245);
-  --muted: oklch(.95 .009 90);
-  --muted-foreground: oklch(.52 .025 250);
-  --accent: oklch(.86 .185 121);
-  --accent-foreground: oklch(.25 .065 132);
-  --destructive: oklch(.58 .22 27);
-  --border: oklch(.9 .012 90);
-  --input: oklch(.88 .015 90);
-  --ring: oklch(.58 .12 245);
-  --selected: oklch(.96 .028 230);
-  --radius: .8rem;
+  --background: #f5f4ed;
+  --foreground: #202d26;
+  --card: #fffefa;
+  --card-foreground: var(--foreground);
+  --popover: #fffefa;
+  --popover-foreground: var(--foreground);
+  --primary: #235442;
+  --primary-foreground: #fffefa;
+  --secondary: #e7eee6;
+  --secondary-foreground: #244537;
+  --muted: #f0f0e8;
+  --muted-foreground: #58655b;
+  --accent: #f2ded1;
+  --accent-foreground: #78391f;
+  --destructive: #a82d26;
+  --border: #d5d9ce;
+  --input: #96a397;
+  --ring: #446850;
+  --selected: #edf4ea;
+  --radius: .5rem;
 }
 
 @layer base {
@@ -65,39 +65,19 @@
   button, select { font: inherit; }
 }
 
-/* Keep file actions together on a distinct surface above the review tools. */
-.source-toolbar {
-  background: linear-gradient(115deg, #15334a, #183e4e);
-}
-.source-toolbar .source-action {
-  border-color: rgb(255 255 255 / .38);
-  background: transparent;
-  color: white;
-}
-.source-toolbar .source-action:hover {
-  background: rgb(255 255 255 / .12);
-}
-.source-toolbar button:focus-visible {
-  outline: 2px solid white;
-  outline-offset: 2px;
-}
-
-.inspector-head {
-  background: radial-gradient(circle at 90% 5%, rgb(189 243 86 / .18), transparent 34%), linear-gradient(145deg, oklch(.34 .095 245), oklch(.23 .065 253));
-}
-
 /* Same breakpoint as the two-column question workspace. Keep the inspector
    shorter than the viewport; an auto-stretched grid item cannot follow it. */
 @media (min-width: 80rem) {
   .question-inspector {
     position: sticky;
-    top: 5rem;
+    top: 1rem;
+    scroll-margin-block-start: 1rem;
     align-self: start;
     display: flex;
     flex-direction: column;
     min-height: 0;
-    max-height: calc(100vh - 6rem);
-    max-height: calc(100dvh - 6rem);
+    max-height: calc(100vh - 2rem);
+    max-height: calc(100dvh - 2rem);
   }
   .question-inspector-body {
     min-height: 0;
@@ -107,4 +87,4 @@
   }
 }
 
-::selection { background: rgb(189 243 86 / .45); }
+::selection { background: #cfdfcb; color: #162d24; }

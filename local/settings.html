@@ -3,68 +3,79 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <title>문항맵 · API 연결</title>
     <style>
-      :root { color-scheme: light; font-family: Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      :root {
+        color-scheme: light;
+        --desk: #f5f4ed;
+        --paper: #fffefa;
+        --pine: #193e36;
+        --ink: #202d26;
+        --muted: #58655b;
+        --rule: #d5d9ce;
+        font-family: Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+      }
       * { box-sizing: border-box; }
-      body { margin: 0; min-height: 100vh; background: #edf6fb; color: #102638; }
-      header { min-height: 68px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding: 16px max(24px, calc((100vw - 960px) / 2)); background: #063957; color: white; }
+      body { margin: 0; min-height: 100vh; background: var(--desk); color: var(--ink); }
+      header { min-height: 68px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding: 16px max(24px, calc((100vw - 960px) / 2)); background: var(--pine); color: white; }
       .brand { display: flex; align-items: center; gap: 12px; font-size: 18px; font-weight: 800; }
-      .mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; background: #41d9ab; color: #063957; }
+      .mark { width: 36px; height: 36px; }
       header a { color: white; font-size: 14px; font-weight: 700; text-decoration: none; }
       main { width: min(960px, calc(100vw - 32px)); margin: 32px auto 64px; display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(270px, .65fr); gap: 20px; }
-      section { border: 1px solid #d4e3eb; border-radius: 22px; background: white; box-shadow: 0 18px 50px rgba(18, 59, 83, .08); }
+      section { min-width: 0; border: 1px solid var(--rule); border-radius: 8px; background: var(--paper); }
       .form-card { padding: 28px; }
       .status-card { padding: 24px; align-self: start; }
       h1 { margin: 0 0 8px; font-size: 26px; letter-spacing: -.04em; }
       h2 { margin: 0 0 16px; font-size: 18px; }
-      p { margin: 0; color: #5b7282; font-size: 14px; line-height: 1.65; }
-      .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 24px; }
+      p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.65; }
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 24px; }
       .full { grid-column: 1 / -1; }
-      label { display: block; color: #29495c; font-size: 14px; font-weight: 750; }
-      input, select { width: 100%; height: 46px; margin-top: 8px; padding: 0 13px; border: 1px solid #c9d9e3; border-radius: 12px; background: white; color: #102638; font: inherit; }
-      input:focus, select:focus { outline: 3px solid #c3ecdf; border-color: #0e9d76; }
+      label { display: block; color: var(--ink); font-size: 14px; font-weight: 750; }
+      input, select { width: 100%; height: 46px; margin-top: 8px; padding: 0 13px; border: 1px solid #96a397; border-radius: 6px; background: white; color: var(--ink); font: inherit; }
+      input:focus, select:focus { outline: 3px solid #dce6d6; border-color: var(--pine); }
       .hint { margin-top: 7px; font-size: 13px; }
       .custom-only[hidden] { display: none; }
       .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px; }
-      button, .button-link { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 12px; padding: 0 18px; font: inherit; font-size: 14px; font-weight: 800; cursor: pointer; text-decoration: none; }
-      button[type="submit"] { background: #075486; color: white; }
-      button.secondary, .button-link { background: #edf3f6; color: #29495c; }
+      button, .button-link { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 6px; padding: 0 18px; font: inherit; font-size: 14px; font-weight: 800; cursor: pointer; text-decoration: none; }
+      button[type="submit"] { background: #235442; color: white; }
+      button.secondary, .button-link { background: #e7eee6; color: var(--ink); }
       button:disabled { cursor: wait; opacity: .65; }
-      #message { min-height: 22px; margin-top: 12px; color: #b42318; }
-      #message.success { color: #08775a; }
+      #message { min-height: 22px; margin-top: 12px; color: #a82d26; }
+      #message.success { color: #235442; }
       .connection { display: flex; align-items: center; gap: 9px; margin-bottom: 18px; }
-      .dot { width: 10px; height: 10px; border-radius: 50%; background: #d4a10a; }
-      .dot.on { background: #18ad82; box-shadow: 0 0 0 4px #d9f7ee; }
+      .dot { width: 10px; height: 10px; border-radius: 50%; background: #8a551b; }
+      .dot.on { background: #286641; box-shadow: 0 0 0 4px #ddebd9; }
       .connection strong { font-size: 15px; }
       dl { display: grid; gap: 0; margin: 0; }
-      .metric { display: flex; justify-content: space-between; gap: 16px; padding: 13px 0; border-top: 1px solid #e3edf2; font-size: 14px; }
-      dt { color: #637988; }
+      .metric { display: flex; justify-content: space-between; gap: 16px; padding: 13px 0; border-top: 1px solid var(--rule); font-size: 14px; }
+      dt { color: var(--muted); }
       dd { margin: 0; text-align: right; font-weight: 750; overflow-wrap: anywhere; }
-      .notice { margin-top: 18px; padding: 14px; border-radius: 14px; background: #eef9f5; color: #2c6655; font-size: 13px; line-height: 1.6; }
+      .notice { margin-top: 18px; padding: 14px; border-radius: 8px; background: #eaf0e6; color: #244537; font-size: 13px; line-height: 1.6; }
       .reset { width: 100%; margin-top: 14px; }
-      .document-warning { grid-column: 1 / -1; padding: 20px 24px; border: 1px solid #d39b39; border-left: 5px solid #b86b08; border-radius: 16px; background: #fff6df; }
-      .document-warning h2 { margin-bottom: 8px; color: #783d00; }
-      .document-warning p { color: #6b470f; }
+      .document-warning { grid-column: 1 / -1; padding: 20px 24px; border: 1px solid #dac8a5; border-left: 5px solid #976028; border-radius: 8px; background: #faf4e4; }
+      .document-warning h2 { margin-bottom: 8px; color: #6e4719; }
+      .document-warning p { color: #60451d; }
       .document-warning p + p { margin-top: 8px; }
-      .key-guide { padding: 16px; border: 1px solid #d4e3eb; border-radius: 14px; background: #f6fafc; }
+      .key-guide { padding: 16px; border: 1px solid var(--rule); border-radius: 8px; background: #f5f5ef; }
       .key-guide h2 { margin-bottom: 6px; font-size: 16px; }
-      .key-guide details { margin-top: 12px; border: 1px solid #d4e3eb; border-radius: 10px; background: white; }
-      .key-guide summary { padding: 13px; color: #164c6a; font-size: 14px; font-weight: 750; cursor: pointer; }
-      .key-guide summary:focus-visible, a:focus-visible, button:focus-visible { outline: 3px solid #159571; outline-offset: 3px; }
+      .key-guide details { margin-top: 12px; border: 1px solid var(--rule); border-radius: 10px; background: white; }
+      .key-guide summary { padding: 13px; color: var(--pine); font-size: 14px; font-weight: 750; cursor: pointer; }
+      .key-guide summary:focus-visible, a:focus-visible, button:focus-visible { outline: 3px solid #487859; outline-offset: 3px; }
       .guide-content { padding: 0 13px 14px; }
-      .guide-content ol { margin: 0; padding-left: 22px; color: #29495c; font-size: 14px; line-height: 1.7; }
+      .guide-content ol { margin: 0; padding-left: 22px; color: var(--ink); font-size: 14px; line-height: 1.7; }
       .guide-content li + li { margin-top: 6px; }
-      .key-guide a { color: #075486; text-underline-offset: 3px; overflow-wrap: anywhere; }
+      .key-guide a { color: var(--pine); text-underline-offset: 3px; overflow-wrap: anywhere; }
       .guide-links { margin-top: 10px; }
       .key-security { margin-top: 14px; }
       .source-date { margin-top: 8px; font-size: 12px; }
-      @media (max-width: 760px) { main { grid-template-columns: 1fr; margin-top: 20px; } .grid { grid-template-columns: 1fr; } .full { grid-column: auto; } .form-card { padding: 20px; } .document-warning { padding: 18px; } }
+      @media (min-width: 761px) and (min-height: 750px) { .status-card { position: sticky; top: 20px; } }
+      @media (max-width: 760px) { main { grid-template-columns: minmax(0, 1fr); margin-top: 20px; } .grid { grid-template-columns: minmax(0, 1fr); } .full { grid-column: auto; } .form-card { padding: 20px; } .document-warning { padding: 18px; } }
     </style>
   </head>
   <body>
     <header>
-      <div class="brand"><span class="mark">문</span> 문항맵 API 연결</div>
+      <div class="brand"><img class="mark" src="./favicon.svg" alt="" width="36" height="36" /> 문항맵 API 연결</div>
       <a href="/" data-return>문항맵으로 돌아가기 →</a>
     </header>
     <main>
@@ -75,7 +86,7 @@
       </aside>
       <section class="form-card">
         <h1>AI 공급자 연결</h1>
-        <p>API 키는 브라우저 저장소가 아닌 이 컴퓨터의 문항맵 로컬 서버가 관리합니다. 실제 저장 방식은 오른쪽 ‘저장 위치’에서 확인하세요. 연결 저장만으로 문서가 API로 전송되지는 않습니다.</p>
+        <p>API 키는 브라우저 저장소가 아닌 이 컴퓨터의 문항맵 로컬 서버가 관리합니다. 저장 방식은 ‘저장 위치’에서 확인하세요. 연결 저장만으로 문서가 API로 전송되지는 않습니다.</p>
         <form id="form">
           <div class="grid">
             <label class="full">API 공급자

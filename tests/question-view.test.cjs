@@ -36,7 +36,7 @@ test('inspector source declares viewport-limited sticky layout and resets its bo
   const source = fs.readFileSync(path.join(__dirname, '../app/page.tsx'), 'utf8');
   assert.match(css, /@media \(min-width: 80rem\)/);
   const container = css.match(/\.question-inspector\s*\{([^}]+)\}/)[1];
-  for (const rule of ['position: sticky', 'top: 5rem', 'align-self: start', 'max-height: calc(100dvh - 6rem)']) assert.ok(container.includes(rule));
+  for (const rule of ['position: sticky', 'top: 1rem', 'align-self: start', 'max-height: calc(100dvh - 2rem)']) assert.ok(container.includes(rule));
   const body = css.match(/\.question-inspector-body\s*\{([^}]+)\}/)[1];
   assert.match(body, /min-height: 0/); assert.match(body, /overflow-y: auto/);
   assert.ok(source.includes('<QuestionInspector key={`${fileName}-${selected}`}'));

@@ -140,5 +140,5 @@ export async function analyzeHwpx(file: File, catalog: StandardRecord[], progres
   const document = await parseHwpx(bytes);
   const questions = extractHwpxQuestions(document, fingerprint, file.name, catalog);
   progress?.(1, 1);
-  return { questions, sourcePages: [] as string[], pageCount: 0, qualityWarning: document.warnings.join(' ') };
+  return { questions, sourcePages: [] as string[], pageCount: 0, qualityWarning: document.qualityWarnings.join(' '), extractionNotices: document.extractionNotices };
 }

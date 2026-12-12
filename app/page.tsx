@@ -1,6 +1,7 @@
 'use client';
 /* oxlint-disable next/no-img-element -- Local document images use data URLs; do not send them through an image optimizer. */
 
+import './workspace-shell.css';
 import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { splitPdfQuestion } from '@/lib/pdf-question-edit';
 import { RecognitionPicker } from '@/components/recognition-picker';
@@ -9,6 +10,8 @@ import { validateExamQuestions } from '@/lib/question-validation';
 import { questionLabel } from '@/lib/question-context';
 import {
   ArrowRight,
+  ArrowUpRight,
+  BookOpen,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -55,6 +58,7 @@ import { CaptureEditor } from '@/components/capture-editor';
 import { LocalDraft } from '@/components/local-draft';
 import type { DraftWork, ParsedReview } from '@/lib/local-draft-client';
 import { SourceComparison } from '@/components/source-comparison';
+import './review-workbench.css';
 import { downloadReview, parseReview, MAX_REVIEW_FILE_BYTES, ReviewSizeError } from '@/lib/review-file';
 import type { QuestionCapture } from '@/lib/question-capture';
 import { normalizeQuestionText } from '@/lib/math-normalization';
@@ -126,6 +130,7 @@ export default function Home() {
   const [loadingFileName, setLoadingFileName] = useState('');
   const [error, setError] = useState('');
   const [qualityWarning, setQualityWarning] = useState('');
+  const [hwpxNotices, setHwpxNotices] = useState<string[]>([]);
   const [exportOpen, setExportOpen] = useState(false);
   const [analysisProgress, setAnalysisProgress] = useState(0);
   const [isDemo, setIsDemo] = useState(true);
@@ -270,7 +275,7 @@ export default function Home() {
       setPageCount(result.pageCount); setSourcePages(result.sourcePages); setStandards(result.catalog);
       setSourcePdf(/\.pdf$/i.test(file.name) ? file : null);
       setWorkspace({ questions: result.questions, conflicts: [], recognitionNotice: '' });
-      setFileName(file.name); setQualityWarning(result.qualityWarning); setIsDemo(false);
+      setFileName(file.name); setQualityWarning(result.qualityWarning); setHwpxNotices(result.extractionNotices); setIsDemo(false);
       setSelected(0); resetReviewView(); setEditingCapture(null);
       setVisionError(''); setBankMessage(''); setAnswerMessage(''); setBatchProgress(null);
       setVisionProgress(''); setStatus('ready');
@@ -323,7 +328,7 @@ export default function Home() {
     setWorkspace({ questions, conflicts: [], recognitionNotice: '' });
     setStandards(catalog); setSourcePages(review.sourcePages); setFileName(review.fileName);
     setSourcePdf(pdf); setPageCount(review.sourcePages.length); setSelected(selectedIndex);
-    resetReviewView(); setIsDemo(false); setQualityWarning(''); setStatus('ready');
+    resetReviewView(); setIsDemo(false); setQualityWarning(''); setHwpxNotices([]); setStatus('ready');
     setEditingCapture(null); setVisionError(''); setBankMessage(''); setBatchProgress(null); setAnswerMessage('');
     if (fromDraft) requestAnimationFrame(() => {
       const target = document.getElementById(wideReview ? `question-select-${selectedIndex}` : 'question-inspector');
@@ -591,34 +596,23 @@ export default function Home() {
   );
 
   return (
-    <main className="min-h-screen bg-background text-foreground">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b bg-muted/50 px-4 py-1.5 lg:px-7">
-        <a href="https://dorms.school" target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-primary underline underline-offset-4">AI 교사 커뮤니티 DoRms</a>
-        <SupportReport version={version} fileName={fileName} questions={checkedQuestions} sourcePages={sourcePages} busy={busy} />
-      </div>
-      <header className="sticky top-0 z-30 flex h-16 items-center border-b bg-background/90 px-4 backdrop-blur-xl lg:px-7">
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground"><FileText className="size-4" /></span>
-          <div className="flex items-baseline gap-2">
-            <span className="text-lg font-extrabold tracking-[-0.04em]">문항맵</span>
-            <span className="text-xs text-muted-foreground" aria-label={`앱 버전 ${version}`}>v{version}</span>
-            <span className="hidden text-xs text-muted-foreground sm:inline">성취기준 분류 작업실</span>
-          </div>
+    <main className="desk-shell">
+      <a className="desk-skip" href={opening || status === 'analyzing' ? '#file-heading' : '#review-navigation'}>
+        {opening || status === 'analyzing' ? '파일 영역으로 바로가기' : '문항 검토로 바로가기'}
+      </a>
+      <aside className="desk-rail" aria-label="문항맵 작업 탐색">
+        <div className="desk-brand">
+          <span className="desk-brand-mark" aria-hidden="true"><BookOpen /></span>
+          <span className="desk-brand-name">문항맵</span>
         </div>
-        <ol aria-label="작업 단계" className="hidden items-center gap-1 rounded-full bg-muted p-1 text-sm md:flex">
-          {['파일 불러오기', '문항 검토', '내보내기'].map((step, index) => (
-            <li key={step} aria-current={index === activeStep ? 'step' : undefined} className={`flex items-center gap-2 rounded-full px-3 py-1.5 ${index === activeStep ? 'bg-white font-semibold shadow-sm' : 'text-muted-foreground'}`}>
-              <span aria-hidden="true" className={`grid size-5 place-items-center rounded-full text-[11px] ${index < activeStep ? 'bg-primary text-white' : index === activeStep ? 'bg-accent text-accent-foreground' : 'bg-border'}`}>
-                {index < activeStep ? <Check className="size-3" /> : index + 1}
-              </span>
-              {step}
-            </li>
-          ))}
-        </ol>
-        <div className="flex flex-1 justify-end gap-2">
-          <VersionCheck current={version} autoCheck={localMode} />
+        <nav className="desk-nav" aria-label="작업 공간">
+          <a className="desk-nav-link" href="#file-heading" aria-current="page" title="시험지 작업실"><FileText /><span>시험지 작업실</span></a>
+          <Button variant="ghost" title="내 문제함" disabled={busy} onClick={() => setBankOpen(true)}><FolderOpen /><span>내 문제함</span></Button>
+        </nav>
+        <div className="desk-tools">
+          <span className="desk-version-control" title="버전 확인"><VersionCheck current={version} autoCheck={localMode} /></span>
           <Dialog>
-            <DialogTrigger render={<Button variant="ghost" size="icon" aria-label="도움말" />}><CircleHelp /></DialogTrigger>
+            <DialogTrigger render={<Button variant="ghost" aria-label="도움말" title="도움말" />}><CircleHelp /><span>도움말</span></DialogTrigger>
             <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md" showCloseButton={false}>
               <DialogTitle>문항맵 사용법</DialogTitle>
               <DialogDescription>시험지 한 부를 불러와 검토하고 수업 자료로 저장하는 순서입니다.</DialogDescription>
@@ -631,56 +625,70 @@ export default function Home() {
             </DialogContent>
           </Dialog>
         </div>
-      </header>
-
-      <div className="mx-auto max-w-[1540px] px-4 pt-4 lg:px-6">
-        <div id="document-security-warning" role="note" aria-labelledby="document-security-title" className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-950">
+        <span className="desk-version" aria-label={`앱 버전 ${version}`}>v{version}</span>
+      </aside>
+      <div className="desk-content">
+        <header className="desk-top">
+          <ol aria-label="작업 단계" className="desk-steps">
+            {['파일 불러오기', '문항 검토', '내보내기'].map((step, index) => (
+              <li key={step} aria-current={index === activeStep ? 'step' : undefined}>
+                <span aria-hidden="true">{index < activeStep ? <Check /> : index + 1}</span>{step}
+              </li>
+            ))}
+          </ol>
+          <div className="desk-resources">
+            <a href="https://dorms.school" target="_blank" rel="noopener noreferrer">AI 교사 커뮤니티 DoRms <ArrowUpRight aria-hidden="true" /></a>
+            <SupportReport version={version} fileName={fileName} questions={checkedQuestions} sourcePages={sourcePages} busy={busy} />
+          </div>
+        </header>
+        <div className="desk-inner">
+        <div id="document-security-warning" role="note" aria-labelledby="document-security-title" className="desk-document-note">
           <ShieldAlert aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
-          <div className="min-w-0 text-sm leading-relaxed">
+          <div className="desk-note-copy">
             <h2 id="document-security-title" className="font-bold">외부 반출 금지 문서를 넣지 마세요</h2>
-            <p>API 판독 시 문항 캡처와 추출문(공통 지문 포함)이 선택한 AI 공급자 또는 설정한 서버로 전송됩니다.</p>
-            <details className="mt-1 text-xs leading-5">
+            <p>{opening ? 'API 판독 시 문항 캡처와 추출문(공통 지문 포함)이 선택한 AI 공급자 또는 설정한 서버로 전송됩니다.' : 'API 판독 시 문항과 지문이 외부로 전송됩니다.'}</p>
+            <details className="desk-note-details">
               <summary className="w-fit cursor-pointer font-medium underline underline-offset-2">사용할 수 있는 자료와 전송 범위</summary>
-              <p className="mt-1">미공개 시험지·출제 중 문항·개인정보·기관 기밀 등 외부 전송이 금지된 자료는 사용하지 마세요. 최초 PDF 분석은 로컬 처리이며, HWPX 분석과 정답 연결도 내 컴퓨터에서 진행합니다. API는 개별·전체 판독을 직접 실행하고 확인할 때 전송합니다. 문항맵은 반출 금지 여부를 자동 판별하지 않습니다.</p>
+              <p className="mt-1">{!opening && 'API 판독 시 문항 캡처와 추출문(공통 지문 포함)이 선택한 AI 공급자 또는 설정한 서버로 전송됩니다. '}미공개 시험지·출제 중 문항·개인정보·기관 기밀 등 외부 전송이 금지된 자료는 사용하지 마세요. 최초 PDF 분석은 로컬 처리이며, HWPX 분석과 정답 연결도 내 컴퓨터에서 진행합니다. API는 개별·전체 판독을 직접 실행하고 확인할 때 전송합니다. 문항맵은 반출 금지 여부를 자동 판별하지 않습니다.</p>
             </details>
           </div>
         </div>
-      </div>
-
-      <section aria-labelledby="file-heading" className="mx-auto max-w-[1540px] px-4 pt-4 pb-6 lg:px-6">
-        <input ref={inputRef} aria-label="PDF 또는 HWPX 시험지 선택" disabled={busy} type="file" accept=".pdf,.hwpx,application/pdf" className="hidden" onClick={event => { event.currentTarget.value = ''; }} onChange={event => event.target.files?.[0] && void handleFile(event.target.files[0])} />
-        <input ref={reviewInputRef} aria-label="검토 파일 선택" disabled={busy} type="file" accept=".json,application/json" className="hidden" onClick={event => { event.currentTarget.value = ''; }} onChange={event => event.target.files?.[0] && void handleReviewFile(event.target.files[0])} />
-        <div className="overflow-hidden rounded-2xl border bg-card">
-          <div className="source-toolbar flex flex-col gap-5 px-5 py-5 text-white sm:px-6 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex min-w-0 items-start gap-3.5">
-              <span aria-hidden="true" className="mt-0.5 hidden size-11 shrink-0 place-items-center rounded-xl border border-white/25 text-accent sm:grid"><FileText className="size-6" /></span>
-              <div className="min-w-0">
-                <h1 id="file-heading" className="break-all text-xl font-bold leading-tight tracking-tight sm:text-2xl">{opening ? '시험지 작업실' : loadingFileName || fileName}</h1>
-                <p className="mt-1.5 text-sm leading-5 text-slate-200">{opening ? 'PDF·HWPX 시험지에서 문항을 추출하고 성취기준에 연결하세요.' : status === 'analyzing' ? '내 컴퓨터에서 시험지를 분석하고 있습니다.' : [isHwpx ? 'HWPX' : pageCount ? `${pageCount}쪽` : '', `문항 ${questionData.length}개`, `성취기준 ${standardCount}개`, '2022 개정 교육과정'].filter(Boolean).join(' · ')}</p>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button className={opening ? 'bg-accent text-accent-foreground hover:bg-accent/90' : 'source-action'} disabled={busy} onClick={() => inputRef.current?.click()}><Upload />{isDemo ? '내 시험지 불러오기' : 'PDF·HWPX 불러오기'}</Button>
-              <Button className="source-action" disabled={busy} onClick={() => reviewInputRef.current?.click()}><FileUp />검토 파일 열기</Button>
-              <Button className="source-action" disabled={busy} onClick={() => setBankOpen(true)}><FolderOpen />내 문제함</Button>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-5 py-2.5 text-xs text-muted-foreground sm:px-6">
-            <span className="font-semibold text-primary">첫 분석은 로컬 · 자동 API 판독 꺼짐</span>
-            <span className="flex items-center gap-2"><span aria-hidden="true" className={`size-2 rounded-full ${visionAvailable ? 'bg-emerald-600' : 'bg-slate-400'}`} />선택 문항 API {visionAvailable ? '연결됨 · 대기' : '미연결'}</span>
-            {visionAvailable && <span className="max-w-full break-all">{[visionProvider || 'AI API', visionKeyHint || '서버 키', visionModel].filter(Boolean).join(' · ')}</span>}
-            {visionAvailable && visionUsage && <span>토큰 {formatCompact(visionUsage.inputTokens + visionUsage.outputTokens)} · 앱 추정 ${visionUsage.estimatedUsd.toFixed(4)}{visionRemaining !== null ? ` · 잔액 $${visionRemaining.toFixed(4)}` : ''}</span>}
-            {(desktopMode || localMode) && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void openApiConnectionSettings()} className="min-h-8 text-xs font-semibold text-primary sm:ml-auto"><SlidersHorizontal />API 연결 {visionAvailable ? '변경·사용량 보기' : '설정'}</Button>}
-          </div>
-          {localMode && <LocalDraft work={draftWork} busy={busy} fileOperation={fileOperation} onRestore={resumeLocalDraft} />}
         </div>
 
-        <div className="mt-4 min-w-0">
-          <div className="flex flex-col gap-4 rounded-2xl border bg-card p-4 sm:p-5 lg:p-6">
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+      <section aria-labelledby="file-heading" className="desk-inner desk-workspace">
+        <input ref={inputRef} aria-label="PDF 또는 HWPX 시험지 선택" disabled={busy} type="file" accept=".pdf,.hwpx,application/pdf" className="hidden" onClick={event => { event.currentTarget.value = ''; }} onChange={event => event.target.files?.[0] && void handleFile(event.target.files[0])} />
+        <input ref={reviewInputRef} aria-label="검토 파일 선택" disabled={busy} type="file" accept=".json,application/json" className="hidden" onClick={event => { event.currentTarget.value = ''; }} onChange={event => event.target.files?.[0] && void handleReviewFile(event.target.files[0])} />
+        <div className={`desk-file ${opening ? 'desk-file-opening' : ''}`}>
+          <div className="desk-file-main">
+            <div className="desk-file-info">
+              <span className="desk-file-symbol" aria-hidden="true"><FileText /></span>
               <div className="min-w-0">
-                <div className="flex items-center gap-2 text-xs font-semibold text-primary">{status === 'analyzing' ? <LoaderCircle className="size-4 animate-spin" /> : <ScanSearch className="size-4" />} {status === 'analyzing' ? (visionProgress || `문항을 찾는 중 · ${analysisProgress}%`) : isDemo ? '예시 분석 결과' : '시험지 분석 완료'}</div>
-                <h2 className="mt-1 text-xl font-bold tracking-tight sm:text-2xl">{status === 'analyzing' ? 'API 없이 문항을 분석하고 있습니다' : '문항과 성취기준을 확인하세요'}</h2>
+                <h1 id="file-heading" tabIndex={-1}>{opening ? '시험지 작업실' : loadingFileName || fileName}</h1>
+                <p>{opening ? 'PDF·HWPX 시험지에서 문항을 추출하고 성취기준에 연결하세요.' : status === 'analyzing' ? '내 컴퓨터에서 시험지를 분석하고 있습니다.' : [isHwpx ? 'HWPX' : pageCount ? `${pageCount}쪽` : '', `문항 ${questionData.length}개`, `성취기준 ${standardCount}개`, '2022 개정 교육과정'].filter(Boolean).join(' · ')}</p>
+              </div>
+              {!opening && status !== 'analyzing' && questionData.length > 0 && <a className="desk-review-jump" href="#review-navigation">문항 검토로 이동 <ArrowRight aria-hidden="true" /></a>}
+            </div>
+            <div className="desk-file-actions">
+              <Button className="desk-upload" disabled={busy} onClick={() => inputRef.current?.click()}><Upload />{isDemo ? '내 시험지 불러오기' : 'PDF·HWPX 불러오기'}</Button>
+              <Button className="desk-open-review" variant="outline" disabled={busy} onClick={() => reviewInputRef.current?.click()}><FileUp />검토 파일 열기</Button>
+            </div>
+          </div>
+          <div className="desk-file-status">
+            <span className="desk-local-badge">첫 분석은 로컬 · 자동 API 판독 꺼짐</span>
+            <span className="flex items-center gap-2"><span aria-hidden="true" className={`size-2 rounded-full ${visionAvailable ? 'bg-emerald-600' : 'bg-stone-500'}`} />선택 문항 API {visionAvailable ? '연결됨 · 대기' : '미연결'}</span>
+            {visionAvailable && <span className="max-w-full break-all">{[visionProvider || 'AI API', visionKeyHint || '서버 키', visionModel].filter(Boolean).join(' · ')}</span>}
+            {visionAvailable && visionUsage && <span>토큰 {formatCompact(visionUsage.inputTokens + visionUsage.outputTokens)} · 앱 추정 ${visionUsage.estimatedUsd.toFixed(4)}{visionRemaining !== null ? ` · 잔액 $${visionRemaining.toFixed(4)}` : ''}</span>}
+            {(desktopMode || localMode) && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void openApiConnectionSettings()} className="desk-api"><SlidersHorizontal />API 연결 {visionAvailable ? '변경·사용량 보기' : '설정'}</Button>}
+            {localMode && <div className="desk-draft"><LocalDraft work={draftWork} busy={busy} fileOperation={fileOperation} onRestore={resumeLocalDraft} /></div>}
+          </div>
+        </div>
+
+        <div className="review-workbench mt-4 min-w-0">
+          <div className="flex min-w-0 flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <div className="min-w-0 flex-1 basis-72">
+                <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">{status === 'analyzing' ? <LoaderCircle className="size-4 animate-spin" /> : <ScanSearch className="size-4" />} {status === 'analyzing' ? (visionProgress || `문항을 찾는 중 · ${analysisProgress}%`) : isDemo ? '예시 분석 결과' : '시험지 분석 완료'}</div>
+                <h2 className="mt-1 text-2xl font-bold tracking-tight text-foreground sm:text-[1.8rem]">{status === 'analyzing' ? 'API 없이 문항을 분석하고 있습니다' : '문항과 성취기준을 확인하세요'}</h2>
                 {!isDemo && questionData.some(question => question.examSubject) && <p className="mt-1 text-sm text-muted-foreground">시험지 과목 · {[...new Set(questionData.map(question => question.examSubject?.label).filter(Boolean))].join(' · ')}</p>}
                 {error && <p role="alert" className="mt-2 max-w-2xl text-sm font-medium leading-6 text-destructive">{error}</p>}
                 {qualityWarning && <output className="mt-2 block max-w-2xl rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium leading-6 text-amber-800">{qualityWarning}</output>}
@@ -710,9 +718,13 @@ export default function Home() {
                 })}
                 {bankMessage && <output className="mt-2 block max-w-2xl whitespace-pre-wrap break-words text-sm leading-6 text-primary">{bankMessage}</output>}
                 {answerMessage && <output aria-live="polite" className="mt-2 block text-sm text-primary">{answerMessage}</output>}
-                {isHwpx && <p className="mt-2 max-w-2xl text-sm text-amber-900">HWPX는 문서 구조를 읽습니다. 원본 쪽수·페이지 캡처·배치를 재현하지 않으므로 캡처/API 이미지 판독이 필요하면 PDF를 사용하세요.</p>}
+                {isHwpx && status !== 'analyzing' && <details key={fileName} className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
+                  <summary className="w-fit cursor-pointer rounded font-medium text-primary">HWPX 추출 안내 · 페이지 캡처는 PDF에서</summary>
+                  {hwpxNotices.length > 0 ? <ul className="mt-1 list-disc pl-5">{hwpxNotices.map(notice => <li key={notice}>{notice}</li>)}</ul>
+                    : <p className="mt-1">원본 쪽수와 배치를 확인하거나 API로 문항 이미지를 판독하려면 PDF를 열어 주세요.</p>}
+                </details>}
               </div>
-              {status !== 'analyzing' && <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {status !== 'analyzing' && <div className="flex min-w-0 flex-wrap items-center gap-2">
                 {!isDemo && <>
                   <Button variant="outline" onClick={saveReviewFile} disabled={busy || !canSaveReview}>검토 JSON 저장</Button>
                   <Button variant="outline" onClick={() => void saveCurrentToBank()} disabled={busy || !canSaveReview || status !== 'ready'}>{savingBank ? <LoaderCircle className="animate-spin" /> : <FolderOpen />}{savingBank ? '문제함 저장 중…' : '문제함에 저장'}</Button>
@@ -722,17 +734,19 @@ export default function Home() {
             </div>
             {!isDemo && status !== 'analyzing' && <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" variant="secondary" disabled={busy || status !== 'ready' || !questionData.length} onClick={() => setAnswerOpen(true)}>정답 파일 연결</Button>
-              <Button size="sm" variant="secondary" disabled={busy || isHwpx || !questionData.some(q => q.questionCaptures?.length)} onClick={() => setRecognitionPicker([])}><Sparkles />선택 문항 API 판독</Button>
-              <Button size="sm" variant="secondary" title={isHwpx ? '이미지 판독에는 원본 PDF의 페이지 캡처가 필요합니다.' : undefined} disabled={busy || isHwpx || status !== 'ready' || !questionData.length} onClick={() => void runBatch()}>{batchRunning ? <LoaderCircle className="animate-spin" /> : <Sparkles />}{batchRunning && batchLabel === '전체' ? '전체 API 판독 중…' : '전체 문항 API 판독'}</Button>
+              {!isHwpx && <>
+                <Button size="sm" variant="secondary" disabled={busy || !questionData.some(q => q.questionCaptures?.length)} onClick={() => setRecognitionPicker([])}><Sparkles />선택 문항 API 판독</Button>
+                <Button size="sm" variant="secondary" disabled={busy || status !== 'ready' || !questionData.length} onClick={() => void runBatch()}>{batchRunning ? <LoaderCircle className="animate-spin" /> : <Sparkles />}{batchRunning && batchLabel === '전체' ? '전체 API 판독 중…' : '전체 문항 API 판독'}</Button>
+              </>}
             </div>}
 
             {status === 'analyzing' ? <AnalysisProgress progress={analysisState} detail={visionProgress} /> : <Tabs value={reviewTab} onValueChange={value => { setReviewTab(String(value)); if (value === 'standards') setWarningsOnly(false); }} className="mt-1">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-1">
-                <TabsList variant="line" className="h-10">
+              <div id="review-navigation" tabIndex={-1} className="review-controls">
+                <TabsList className="review-tabs h-auto">
                   <TabsTrigger value="questions" className="px-3"><List /> 문항별 보기</TabsTrigger>
                   <TabsTrigger value="standards" className="px-3"><ListFilter /> 성취기준별 보기</TabsTrigger>
                 </TabsList>
-                <div className="flex flex-wrap items-center gap-2 pb-1">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
                   {warningsOnly && <NativeSelect aria-label="경고 유형" value={warningFilter} onChange={e => filterByWarning(e.target.value as ReviewWarningKind | 'all')}>
                     <NativeSelectOption value="all">모든 경고 ({needsReview})</NativeSelectOption>
                     {(Object.keys(warningLabels) as ReviewWarningKind[]).map(kind => {
@@ -740,20 +754,20 @@ export default function Home() {
                       return <NativeSelectOption key={kind} value={kind} disabled={!count}>{warningLabels[kind]} ({count})</NativeSelectOption>;
                     })}
                   </NativeSelect>}
-                  <Badge variant="secondary" className="bg-emerald-50 text-emerald-700">자동 경고 없음 {noFlags}</Badge>
+                  <Badge variant="secondary" className="border border-border bg-card text-muted-foreground"><Check aria-hidden="true" />자동 경고 없음 {noFlags}</Badge>
                   <Button size="sm" variant={warningsOnly ? 'default' : 'outline'} disabled={!needsReview && !warningsOnly} aria-pressed={warningsOnly} onClick={toggleWarnings}><ListFilter />확인 필요만 보기 {needsReview}</Button>
                 </div>
               </div>
 
-              <TabsContent value="questions" className="pt-4">
-                <div className="grid gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-                  <div className="min-w-0 overflow-hidden rounded-xl border bg-card">
-                    <div className="flex items-center justify-between border-b bg-muted/55 px-4 py-2">
-                      <div className="flex items-center gap-2"><FolderOpen className="size-4 text-muted-foreground" /><span className="text-sm font-semibold">{warningsOnly ? '확인할 문항' : '문항 목록'}</span><span className="text-xs text-muted-foreground">{visibleIndices.length}개</span></div>
+              <TabsContent value="questions" className="min-w-0 pt-2">
+                <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+                  <div className="min-w-0">
+                    <div className="review-list-heading flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-baseline gap-2"><h3 className="text-base font-bold">{warningsOnly ? '확인할 문항' : '문항 목록'}</h3><span className="text-xs tabular-nums text-muted-foreground">{visibleIndices.length}개</span></div>
                       <div className="flex items-center gap-1"><Button onClick={() => openQuestion(visibleIndices[position - 1], true)} disabled={position <= 0} variant="ghost" size="icon-sm" aria-label="이전 문항"><ChevronLeft /></Button><span className="px-1 text-xs tabular-nums">{position + 1} / {visibleIndices.length}</span><Button onClick={() => openQuestion(visibleIndices[position + 1], true)} disabled={position < 0 || position >= visibleIndices.length - 1} variant="ghost" size="icon-sm" aria-label="다음 문항"><ChevronRight /></Button></div>
                     </div>
                     {warningsOnly && checkedQuestions[selected] && !hasWarning(checkedQuestions[selected], warningFilter) && <output className="block px-4 py-2 text-sm text-muted-foreground">현재 문항의 경고가 해소되었습니다. 편집을 마칠 때까지 이 문항을 표시합니다.</output>}
-                    <div className="divide-y">
+                    <div className="grid min-w-0 gap-3">
                       {!questionData.length && (
                         <Empty className="min-h-[360px] border-0">
                           <EmptyHeader>
@@ -768,37 +782,33 @@ export default function Home() {
                         return <Fragment key={`${question.number}-${index}`}>
                         {/* The number button handles keyboard activation; the article adds a larger pointer target. */}
                         {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions */}
-                        <article onClick={() => { if (!window.getSelection()?.toString()) openQuestion(index); }} aria-label={`${questionLabel(question)} 추출 문항`} className={`group grid w-full grid-cols-[48px_minmax(0,1fr)] gap-3 p-4 text-left transition sm:grid-cols-[54px_minmax(0,1fr)_auto] ${selected === index ? 'bg-selected' : 'hover:bg-muted/50'}`}>
-                          <button type="button" id={`question-select-${index}`} onClick={event => { event.stopPropagation(); openQuestion(index); }} aria-label={`${questionLabel(question)} 문항 정보 보기`} aria-pressed={selected === index} aria-expanded={wideReview ? undefined : selected === index && inlineOpen} aria-controls={selected === index && (wideReview || inlineOpen) ? 'question-inspector' : undefined} className={`grid size-11 scroll-mt-20 place-items-center rounded-2xl text-lg font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${selected === index ? 'bg-primary text-white' : 'bg-muted text-foreground'}`}>{question.sourceQuestionLabel ? '예제' : String(question.sourceQuestionNumber ?? question.number).padStart(2, '0')}</button>
-                          <div className="min-w-0">
-                            <span className="flex flex-wrap items-center gap-2"><span className="text-xs font-medium text-muted-foreground">{question.type}{question.sectionLabel ? ` · ${question.sectionLabel}` : ''}{question.sourceQuestionLabel ? ` · ${question.sourceQuestionLabel}` : ''}</span><Badge variant="outline" className="h-5 border-primary/15 bg-primary/5 text-primary">{question.domain}</Badge>{countUnresolvedGlyphs(question.text) ? <Badge variant="secondary" className="h-5 bg-amber-100 text-amber-900">문자 복원 확인 필요</Badge> : question.visionEnhanced && <Badge variant="secondary" className="h-5 bg-emerald-50 text-emerald-700">수식·그림 인식</Badge>}</span>
-                            {/* The preview is keyboard focusable for horizontal scrolling of wide tables and math. */}
-                            {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
-                            <section className="mt-2 min-w-0 overflow-x-auto text-[15px] font-medium leading-6 focus-visible:outline-2 focus-visible:outline-ring" data-question-preview aria-label={`${questionLabel(question)} 문항 내용`} tabIndex={0}><Suspense fallback={normalizeQuestionText(question.text)}><MathText text={question.text} compact sourceImages={question.sourceFormat === 'hwpx' ? question.sourceImages ?? [] : undefined} /></Suspense></section>
+                        <article onClick={() => { if (!window.getSelection()?.toString()) openQuestion(index); }} aria-label={`${questionLabel(question)} 추출 문항`} data-selected={selected === index} className="review-paper group">
+                          <button type="button" id={`question-select-${index}`} onClick={event => { event.stopPropagation(); openQuestion(index); }} aria-label={`${questionLabel(question)} 문항 정보 보기`} aria-pressed={selected === index} aria-expanded={wideReview ? undefined : selected === index && inlineOpen} aria-controls={selected === index && (wideReview || inlineOpen) ? 'question-inspector' : undefined} className="review-question-number scroll-mt-20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{question.sourceQuestionLabel ? '예제' : String(question.sourceQuestionNumber ?? question.number).padStart(2, '0')}</button>
+                          <div className="review-question-meta flex flex-wrap items-center gap-x-2 gap-y-1"><span className="text-xs font-medium text-muted-foreground">{question.type}{question.sectionLabel ? ` · ${question.sectionLabel}` : ''}{question.sourceQuestionLabel ? ` · ${question.sourceQuestionLabel}` : ''}</span><Badge variant="outline" className="h-5 border-primary/15 bg-primary/5 text-primary">{question.domain}</Badge>{countUnresolvedGlyphs(question.text) ? <Badge variant="secondary" className="h-5 bg-amber-100 text-amber-900">문자 복원 확인 필요</Badge> : question.visionEnhanced && <Badge variant="secondary" className="h-5 bg-emerald-50 text-emerald-700">수식·그림 인식</Badge>}
                           </div>
-                          <span className="col-start-2 flex items-center gap-2 self-center sm:col-start-auto">
-                            <span className={`size-2 rounded-full ${question.validationFlags?.length ? 'bg-amber-400' : 'bg-emerald-500'}`} />
+                          <div className="review-question-state flex flex-wrap items-center gap-2">
                             {hasWarning(question, 'mapping') && <button type="button" className="rounded text-xs font-semibold text-primary underline underline-offset-2" aria-label={questionLabel(question) + ' 성취기준 경고 확인'} onClick={event => { event.stopPropagation(); openQuestion(index, false, true); }}>성취기준 확인</button>}
-                            <span title="코드로 검사한 항목이며 경고가 없어도 원문 대조는 필요합니다" className="text-xs font-semibold tabular-nums text-muted-foreground">{question.validationFlags?.length ? `검토 ${question.validationFlags.length}건` : '경고 없음'}</span>
-                            <ArrowRight className="size-4 text-muted-foreground transition group-hover:translate-x-0.5" />
-                          </span>
+                            <span title="코드로 검사한 항목이며 경고가 없어도 원문 대조는 필요합니다" className="review-state" data-warning={!!question.validationFlags?.length}>{question.validationFlags?.length ? <ShieldAlert aria-hidden="true" /> : <Check aria-hidden="true" />}{question.validationFlags?.length ? `검토 ${question.validationFlags.length}건` : '경고 없음'}</span>
+                          </div>
+                          {/* The preview is keyboard focusable for horizontal scrolling of wide tables and math. */}
+                          {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
+                          <section className="review-question-body min-w-0 overflow-x-auto text-[15px] leading-7 focus-visible:outline-2 focus-visible:outline-ring" data-question-preview aria-label={`${questionLabel(question)} 문항 내용`} tabIndex={0}><Suspense fallback={normalizeQuestionText(question.text)}><MathText text={question.text} compact sourceImages={question.sourceFormat === 'hwpx' ? question.sourceImages ?? [] : undefined} /></Suspense></section>
                         </article>
                         {!wideReview && inlineOpen && selected === index && inspector}
                         </Fragment>;
                       })}
                     </div>
-                    <div className="border-t bg-muted/35 px-4 py-3 text-center text-xs text-muted-foreground">문항 텍스트와 추천 성취기준은 내보내기 전에 직접 수정할 수 있습니다</div>
                   </div>
 
                   {wideReview && inspector}
                 </div>
               </TabsContent>
 
-              <TabsContent value="standards" className="pt-4">
+              <TabsContent value="standards" className="min-w-0 pt-2">
                 <div className="grid gap-3 md:grid-cols-2">
                   {Array.from(standardGroups, ([code, indices]) => {
                     const question = questionData[indices[0]];
-                    return <article key={code} className="flex min-w-0 flex-col rounded-xl border bg-card p-4 sm:p-5">
+                    return <article key={code} className="review-standard-card flex min-w-0 flex-col rounded-lg border bg-card p-4 sm:p-5">
                       <div className="flex flex-wrap items-center justify-between gap-2"><Badge variant="outline" className="font-mono text-primary">{code}</Badge><span className="text-xs text-muted-foreground">연결 문항 {indices.length}개</span></div>
                       <h3 className="mt-3 font-bold">{code === '해당 없음' ? '성취기준 미지정' : question.domain}</h3>
                       {code !== '해당 없음' && <p className="mt-1 text-sm leading-6 text-muted-foreground">{question.standard}</p>}
@@ -823,6 +833,7 @@ export default function Home() {
         <span>성취기준 데이터: worksheet-grab · 2022 개정 교육과정</span>
         <span className="flex flex-wrap gap-x-4"><a className="underline underline-offset-4 hover:text-foreground" href="https://github.com/pblsketch/worksheet-grab/tree/090e24e331f779a2e329cf686c5c5444f9221ca9/data" target="_blank" rel="noreferrer">데이터 출처</a><a className="underline underline-offset-4 hover:text-foreground" href="https://github.com/jkf87/hwpx-skill" target="_blank" rel="noreferrer">HWPX 구현 참고</a><a className="underline underline-offset-4 hover:text-foreground" href="https://github.com/KaTeX/KaTeX" target="_blank" rel="noreferrer">KaTeX</a></span>
       </footer>
+      </div>
     </main>
   );
 }
@@ -868,11 +879,16 @@ function QuestionInspector({ question, catalog, canEditBoundary, canMerge, recog
     });
   }
   return (
-    <aside id="question-inspector" tabIndex={-1} className="question-inspector min-w-0 scroll-mt-20 overflow-hidden rounded-2xl border bg-background focus-visible:outline-2 focus-visible:outline-ring" aria-label={`${questionLabel(question)} 문항 정보`}>
-      <div className="inspector-head shrink-0 p-5 text-white">
-        <div className="flex items-center justify-between"><p className="text-sm font-semibold text-white/80">{questionLabel(question)} 문항 정보</p><Badge className="bg-white/12 text-white">후보 {standardCandidates.length}개</Badge></div>
-        <p className="mt-5 font-mono text-2xl font-bold tracking-tight text-accent">{question.standardCode}</p>
-        <p className="mt-2 text-lg font-bold">{question.domain}</p>
+    <aside id="question-inspector" tabIndex={-1} className="question-inspector review-inspector min-w-0 scroll-mt-20 overflow-hidden rounded-lg border bg-card focus-visible:outline-2 focus-visible:outline-ring" aria-label={`${questionLabel(question)} 문항 정보`}>
+      <div className="inspector-head shrink-0 border-b border-border bg-secondary px-4 py-3 sm:px-5">
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <h3 className="min-w-0 break-words text-lg font-bold tracking-tight text-primary">{questionLabel(question)} 문항 정보</h3>
+          <Badge variant="outline" className="shrink-0 border-primary/25 bg-card text-primary">후보 {standardCandidates.length}개</Badge>
+        </div>
+        <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-primary/20 pt-2">
+          <p className="font-mono text-base font-semibold text-primary">{question.standardCode}</p>
+          <p className="text-sm font-medium text-foreground">{question.domain}</p>
+        </div>
         {(onNextFlagged || onCloseInline) && <div className="mt-3 flex flex-wrap gap-2">
           {onNextFlagged && <Button variant="outline" size="sm" className="bg-background text-foreground" onClick={onNextFlagged}>다음 확인 문항 <ArrowRight /></Button>}
           {onCloseInline && <Button variant="outline" size="sm" className="bg-background text-foreground" onClick={onCloseInline}>문항 정보 닫기</Button>}
@@ -880,7 +896,14 @@ function QuestionInspector({ question, catalog, canEditBoundary, canMerge, recog
       </div>
       {/* The scrollable region needs a tab stop for keyboard-only scrolling. */}
       {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
-      <section className="question-inspector-body p-5" tabIndex={0} aria-label={`${questionLabel(question)} 문항 상세 내용 · 스크롤 가능`}>
+      <section className="question-inspector-body p-3 sm:p-4" tabIndex={0} aria-label={`${questionLabel(question)} 문항 상세 내용 · 스크롤 가능`}>
+        <div className="mb-3 flex flex-wrap items-center gap-2"><SourceComparison question={question} /><Button variant="outline" disabled={!canEditCapture} onClick={onEditCapture}>캡처 범위 수정</Button>{question.captureReviewed && <Badge className="bg-emerald-100 text-emerald-800">범위 확인 완료</Badge>}</div>
+        {question.questionCaptures?.map((capture, index) => (
+          <figure key={`${capture.page}-${index}`} className="mb-3 overflow-hidden rounded-md border">
+            <figcaption className="border-b bg-secondary/60 px-3 py-2 text-xs font-semibold text-primary">문항 전체 원문 캡처 · {capture.page}쪽{question.questionCaptures!.length > 1 ? ` · ${index + 1}/${question.questionCaptures!.length}` : ''} · 문서에 첨부됨</figcaption>
+            <img src={capture.image} alt={`${questionLabel(question)} 문항의 발문, 그림자료, 선택지를 포함한 원문 캡처 ${index + 1}`} className="h-auto w-full bg-white object-contain" />
+          </figure>
+        ))}
         <div className="mb-4 rounded-xl border p-3">
           {question.sourceItemId && <p className="mb-2 text-xs text-muted-foreground">원본 문항 코드: {question.sourceItemId} · {question.sectionLabel}</p>}
           <label htmlFor="question-answer" className="block text-sm font-semibold">정답 · 본문과 별도 저장</label>
@@ -907,14 +930,7 @@ function QuestionInspector({ question, catalog, canEditBoundary, canMerge, recog
           </div>;
         })}</details>}
         {glyphWarning(question.text) && <output className="mb-3 block rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{glyphWarning(question.text)}</output>}
-        <div className="mb-3 flex flex-wrap items-center gap-2"><Button variant="outline" disabled={!canEditCapture} onClick={onEditCapture}>캡처 범위 수정</Button><SourceComparison question={question} />{question.captureReviewed && <Badge className="bg-emerald-100 text-emerald-800">범위 확인 완료</Badge>}</div>
-        {question.questionCaptures?.map((capture, index) => (
-          <figure key={`${capture.page}-${index}`} className="mb-4 overflow-hidden rounded-xl border">
-            <figcaption className="bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">문항 전체 원문 캡처 · {capture.page}쪽{question.questionCaptures!.length > 1 ? ` · ${index + 1}/${question.questionCaptures!.length}` : ''} · 문서에 첨부됨</figcaption>
-            <img src={capture.image} alt={`${questionLabel(question)} 문항의 발문, 그림자료, 선택지를 포함한 원문 캡처 ${index + 1}`} className="h-auto w-full bg-white object-contain" />
-          </figure>
-        ))}
-        <div className="mb-5 rounded-xl border bg-muted/35 p-3">
+        <div className="mb-4 min-w-0 overflow-x-auto rounded-md border bg-white p-3">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm font-semibold text-muted-foreground">문항 미리보기 · 수식·표·보기</p>
             <Badge variant="secondary">{boxCount || tableCount ? `상자 ${boxCount}개 · 표 ${tableCount}개` : '상자·표 구조 없음'}</Badge>
@@ -948,7 +964,7 @@ function QuestionInspector({ question, catalog, canEditBoundary, canMerge, recog
           {recognizing ? <LoaderCircle className="animate-spin" /> : <Sparkles />} {recognizing ? '이 문항 API 판독 중…' : '이 문항만 API로 판독'}
         </Button>
         <p className="mt-2 text-xs leading-5 text-muted-foreground">API 판독은 선택 사항입니다. 실행 전 문항 캡처·추출문 전송과 비용 가능성을 확인합니다. 문항 캡처가 없으면 먼저 캡처 범위를 지정하세요.</p>
-        <div className="mt-3 grid grid-cols-2 gap-2">
+        <div className="mt-3 flex flex-wrap gap-2">
           <Button variant="outline" size="sm" disabled={!canEditBoundary || question.sourceFormat === 'hwpx' || cursor < 8 || cursor > question.text.length - 8} onClick={() => onSplit(cursor)}>커서에서 문항 나누기</Button>
           <Button variant="outline" size="sm" disabled={!canEditBoundary || question.sourceFormat === 'hwpx' || !canMerge} onClick={onMerge}>이전 문항과 합치기</Button>
         </div>

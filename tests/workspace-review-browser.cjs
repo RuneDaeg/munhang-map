@@ -90,6 +90,15 @@ async function main() {
     await p.keyboard.press('Escape');
     await upload.setInputFiles(fixture);
     await expect(p.getByText('시험지 분석 완료',{exact:true})).toBeVisible();
+    const notices = p.locator('details').filter({ has: p.locator('summary', {hasText:'HWPX 추출 안내'}) });
+    const summary = notices.locator('summary');
+    await expect(summary).toContainText('페이지 캡처는 PDF에서');
+    assert.equal(await notices.getAttribute('open'), null);
+    await summary.click();
+    await expect(notices.getByRole('listitem')).toHaveCount(3);
+    await expect(notices).toContainText('투명 배치 셀');
+    await summary.click();
+    await expect(button('전체 문항 API 판독')).toHaveCount(0);
     await expect(rows).toHaveCount(3);
     await expect(button('원문 대조')).toHaveCount(0);
     await expect(activeStep).toContainText('문항 검토');
