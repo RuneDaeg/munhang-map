@@ -3,6 +3,8 @@
 
 import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { splitPdfQuestion } from '@/lib/pdf-question-edit';
+import { RecognitionPicker } from '@/components/recognition-picker';
+import { hasWarning, recognitionLabels, recognitionSelection, warningKind, warningLabels, type ReviewWarningKind } from '@/lib/review-actions';
 import { validateExamQuestions } from '@/lib/question-validation';
 import { questionLabel } from '@/lib/question-context';
 import {
@@ -50,6 +52,8 @@ import { enhanceQuestionsWithVision, getVisionStatus, openApiConnectionSettings,
 import { recognizeQuestionBatch, type BatchRecognitionProgress } from '@/lib/batch-recognition';
 import { receiveRecognition, resolveRecognition, type ReviewWorkspace } from '@/lib/recognition-merge';
 import { CaptureEditor } from '@/components/capture-editor';
+import { LocalDraft } from '@/components/local-draft';
+import type { DraftWork, ParsedReview } from '@/lib/local-draft-client';
 import { SourceComparison } from '@/components/source-comparison';
 import { downloadReview, parseReview, MAX_REVIEW_FILE_BYTES, ReviewSizeError } from '@/lib/review-file';
 import type { QuestionCapture } from '@/lib/question-capture';
@@ -142,6 +146,11 @@ export default function Home() {
   const [batchProgress, setBatchProgress] = useState<BatchRecognitionProgress | null>(null);
   const [batchStopping, setBatchStopping] = useState(false);
   const batchStopRef = useRef(false);
+  const [batchLabel, setBatchLabel] = useState('전체');
+  const [recognitionPicker, setRecognitionPicker] = useState<number[] | null>(null);
+  const [failedNumbers, setFailedNumbers] = useState<number[]>([]);
+  const [unrequestedNumbers, setUnrequestedNumbers] = useState<number[]>([]);
+  const [warningFilter, setWarningFilter] = useState<ReviewWarningKind | 'all'>('all');
   const [analysisState, setAnalysisState] = useState<ProgressState | null>(null);
   const [bankOpen, setBankOpen] = useState(false);
   const [answerOpen, setAnswerOpen] = useState(false);
@@ -149,6 +158,7 @@ export default function Home() {
   const [savingBank, setSavingBank] = useState(false);
   const [bankMessage, setBankMessage] = useState('');
   const operationRef = useRef(false);
+  const fileOperation = useRef(0);
   const busy = status === 'analyzing' || recognizingQuestion !== null || savingBank || batchRunning || answerOpen;
   const isHwpx = questionData[0]?.sourceFormat === 'hwpx';
   const canSaveReview = !isDemo && questionData.length > 0 && (sourcePages.length > 0 || isHwpx);
@@ -161,16 +171,24 @@ export default function Home() {
     return () => query.removeEventListener('change', sync);
   }, []);
 
+  const draftWork = useMemo<DraftWork | null>(() => canSaveReview && status === 'ready'
+    ? { fileName, questions: questionData, sourcePages, sourcePdf, selected } : null,
+  [canSaveReview, status, fileName, questionData, sourcePages, sourcePdf, selected]);
+
   function resetReviewView() {
     setReviewTab('questions');
     setWarningsOnly(false);
+    setWarningFilter('all');
+    setRecognitionPicker(null);
+    setFailedNumbers([]);
+    setUnrequestedNumbers([]);
     setInlineOpen(true);
   }
 
   useEffect(() => {
     void loadAchievementStandards().then((items) => {
       setStandards(items);
-      setQuestionData((current) => current.map((question) => classifyQuestion(question, items)));
+      setQuestionData(current => current === sampleQuestions ? current.map(question => classifyQuestion(question, items)) : current);
     }).catch(() => undefined);
   }, []);
 
@@ -241,6 +259,7 @@ export default function Home() {
     if (/\.hwp$/i.test(file.name)) { setError('HWP는 HWPX와 다른 파일 형식입니다. 한글에서 ‘다른 이름으로 저장 → HWPX’로 변환해 주세요. 확장자만 바꾸면 열리지 않습니다.'); return; }
     if (!/\.(pdf|hwpx)$/i.test(file.name)) { setError('시험지는 PDF 또는 HWPX 파일을 선택해 주세요.'); return; }
     if (file.size > 64 * 1024 * 1024) { setError('시험지 파일은 64MB 이하로 나누어 선택하세요.'); return; }
+    fileOperation.current++;
     operationRef.current = true;
     setStatus('analyzing'); setAnalysisProgress(0); setAnalysisState(null);
     setError(''); setLoadingFileName(file.name); setVisionProgress(`${file.name} 불러오는 중`);
@@ -291,24 +310,45 @@ export default function Home() {
     setAnswerOpen(false);
   }
 
+  async function applyReview(review: ParsedReview, pdf: File | null, index: number, fromDraft: boolean): Promise<DraftWork> {
+    const catalog = standards.length ? standards : await loadAchievementStandards();
+    const questions = review.questions.map(question => {
+      const classified = classifyQuestion(question, catalog);
+      if (fromDraft) return { ...classified, standardCode:question.standardCode, standard:question.standard, confidence:question.confidence, domain:question.domain };
+      const chosen = classified.standardCandidates?.find(candidate => candidate.code === question.standardCode);
+      if (chosen) return { ...classified, standardCode:chosen.code, standard:chosen.standard, confidence:chosen.confidence, domain:chosen.domain };
+      return classified;
+    });
+    const selectedIndex = Math.max(0, Math.min(index, questions.length - 1));
+    setWorkspace({ questions, conflicts: [], recognitionNotice: '' });
+    setStandards(catalog); setSourcePages(review.sourcePages); setFileName(review.fileName);
+    setSourcePdf(pdf); setPageCount(review.sourcePages.length); setSelected(selectedIndex);
+    resetReviewView(); setIsDemo(false); setQualityWarning(''); setStatus('ready');
+    setEditingCapture(null); setVisionError(''); setBankMessage(''); setBatchProgress(null); setAnswerMessage('');
+    if (fromDraft) requestAnimationFrame(() => {
+      const target = document.getElementById(wideReview ? `question-select-${selectedIndex}` : 'question-inspector');
+      target?.focus({ preventScroll:true });
+      target?.scrollIntoView({ block:'start' });
+    });
+    return { fileName:review.fileName, questions, sourcePages:review.sourcePages, sourcePdf:pdf, selected:selectedIndex };
+  }
+
+  async function resumeLocalDraft(review: ParsedReview, pdf: File | null, index: number) {
+    if (operationRef.current || busy) throw new Error('현재 작업이 끝나면 저장된 작업을 열 수 있습니다.');
+    operationRef.current = true;
+    try { return await applyReview(review, pdf, index, true); }
+    finally { operationRef.current = false; }
+  }
+
   async function handleReviewFile(file: File) {
     if (operationRef.current || recognizingQuestion !== null || savingBank) return;
     if (file.size > MAX_REVIEW_FILE_BYTES) { setError('검토 파일은 80MB 이하만 열 수 있습니다.'); return; }
+    fileOperation.current++;
     operationRef.current = true; setAnalysisState(null); setAnalysisProgress(0);
     setStatus('analyzing'); setError(''); setLoadingFileName(file.name); setVisionProgress('저장한 캡처 범위를 불러오는 중');
     try {
       const review = await parseReview(await file.text());
-      const catalog = standards.length ? standards : await loadAchievementStandards();
-      const questions = review.questions.map((question) => {
-        const classified = classifyQuestion(question, catalog);
-        const chosen = classified.standardCandidates?.find((candidate) => candidate.code === question.standardCode);
-        return chosen ? { ...classified, standardCode: chosen.code, standard: chosen.standard, confidence: chosen.confidence, domain: chosen.domain } : classified;
-      });
-      setWorkspace({ questions, conflicts: [], recognitionNotice: '' });
-      setStandards(catalog); setSourcePages(review.sourcePages); setFileName(review.fileName);
-      setSourcePdf(null);
-      setPageCount(review.sourcePages.length); setSelected(0); resetReviewView(); setIsDemo(false); setQualityWarning(''); setStatus('ready');
-      setEditingCapture(null); setVisionError(''); setBankMessage(''); setBatchProgress(null); setAnswerMessage('');
+      await applyReview(review, null, 0, false);
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : '검토 파일을 열지 못했습니다.';
       setError(`${file.name} 열기 실패 · ${message} 기존 작업을 유지했습니다.`); setStatus('ready');
@@ -377,6 +417,8 @@ export default function Home() {
       const catalog = standards.length ? standards : await loadAchievementStandards();
       setStandards(catalog);
       const enhanced = classifyQuestion(result.questions[0], catalog);
+      setFailedNumbers(previous => previous.filter(number => number !== question.number));
+      setUnrequestedNumbers(previous => previous.filter(number => number !== question.number));
       setWorkspace(current => receiveRecognition(current, [{ source: question, question: enhanced }], `${questionLabel(question)} API 판독 완료`));
       void getVisionStatus().then(applyVisionStatus).catch(() => undefined);
     } catch (reason) {
@@ -387,22 +429,27 @@ export default function Home() {
     }
   }
 
-  async function recognizeAllQuestions() {
+  async function runBatch(numbers?: number[]) {
     if (operationRef.current || busy || isDemo || !questionData.length || status !== 'ready') return;
+    const snapshot = numbers ? recognitionSelection(questionData, numbers) : questionData;
+    if (!snapshot.length) return;
+    const scope = numbers ? '선택' : '전체';
+    const labels = recognitionLabels(questionData);
     operationRef.current = true;
+    setBatchLabel(scope);
     setBatchRunning(true); setBatchStopping(false); batchStopRef.current = false;
     setVisionError(''); setBatchProgress(null);
-    const snapshot = [...questionData];
     try {
       const missing = snapshot.filter(question => !question.questionCaptures?.length);
       if (missing.length) throw new Error(`${missing.map(questionLabel).join(', ')}의 문항 캡처가 없습니다. 먼저 캡처 범위를 지정하세요.`);
-      if (snapshot.length > 200) throw new Error('전체 API 판독은 200문항 이하로 나누어 실행하세요.');
+      if (snapshot.length > 200) throw new Error('API 판독은 200문항 이하로 나누어 실행하세요.');
       const connection = await getVisionStatus();
       applyVisionStatus(connection);
       if (!connection.available) throw new Error('먼저 API 연결을 설정해 주세요. 기본 분석과 성취기준 추천은 API 없이 사용할 수 있습니다.');
       const edited = snapshot.filter(question => question.textEdited).length;
       if (!window.confirm([
-        `현재 시험지 전체 ${snapshot.length}문항의 캡처 이미지와 추출문을 ${connection.providerLabel || '연결된 AI 공급자'}에 전송하여 판독할까요?`,
+        `현재 시험지 ${scope} ${snapshot.length}문항의 캡처 이미지와 추출문을 ${connection.providerLabel || '연결된 AI 공급자'}에 전송하여 판독할까요?`,
+        `전송 대상 · ${snapshot.map(q => labels.get(q.number)).join(', ')}`,
         `문항마다 순서대로 요청하며 최대 ${snapshot.length}회의 API 판독 비용이 발생할 수 있습니다. 연결된 공통 지문도 포함될 수 있습니다. 이미 판독한 문항도 다시 요청합니다.`,
         '미공개 시험지·개인정보 등 외부 반출 금지 자료라면 취소하세요. API 키를 로컬에 저장해도 판독 자료는 선택한 공급자 또는 설정한 서버로 전송됩니다.',
         '진행 중 중단하면 현재 요청까지만 마칩니다. 이미 전송된 요청에는 비용이 발생할 수 있습니다. 완료된 결과는 유지하고, 실패하면 다음 요청을 멈춥니다.',
@@ -416,13 +463,18 @@ export default function Home() {
         onProgress: progress => { setBatchProgress(progress); setRecognizingQuestion(progress.current); },
       });
       const updates = result.updates.map(({ source, question }) => ({ source, question: classifyQuestion(question, catalog) }));
+      const attemptedNumbers = new Set(snapshot.slice(0, result.attempted).map(q => q.number));
+      // A retry replaces only the attempted items. Keep previously unrequested
+      // items available until they actually run or the teacher changes exam.
+      setFailedNumbers(previous => Array.from(new Set([...previous.filter(n => !attemptedNumbers.has(n)), ...result.failedNumbers])));
+      setUnrequestedNumbers(previous => Array.from(new Set([...previous.filter(n => !attemptedNumbers.has(n)), ...result.unrequestedNumbers])));
       const remaining = result.total - result.attempted;
-      const summary = `${result.stopped ? '전체 판독 중단' : result.failures.length ? '오류로 전체 판독 중단' : '전체 API 판독 처리 완료'} · 응답 완료 ${result.completed}/${result.total}문항 · 실패 ${result.failures.length}문항 · 미요청 ${remaining}문항`;
+      const summary = `${scope} API 판독 ${result.stopped ? '중단' : result.failures.length ? '오류로 중단' : '처리 완료'} · 응답 완료 ${result.completed}/${result.total}문항 · 실패 ${result.failures.length}문항 · 미요청 ${remaining}문항`;
       setWorkspace(current => receiveRecognition(current, updates, summary));
       if (result.failures.length || result.warnings.length) setVisionError([...result.failures, ...result.warnings].join(' '));
       void getVisionStatus().then(applyVisionStatus).catch(() => undefined);
     } catch (reason) {
-      setVisionError(reason instanceof Error ? reason.message : '전체 문항 API 판독을 완료하지 못했습니다.');
+      setVisionError(reason instanceof Error ? reason.message : '문항 API 판독을 완료하지 못했습니다.');
     } finally {
       setBatchRunning(false); setRecognizingQuestion(null); setBatchStopping(false); operationRef.current = false;
     }
@@ -430,15 +482,16 @@ export default function Home() {
 
   function splitSelectedQuestion(position: number) {
     const question = questionData[selected];
-    if (!question || question.sourceFormat === 'hwpx' || position < 8 || position > question.text.length - 8) return;
+    if (operationRef.current || !question || question.sourceFormat === 'hwpx' || position < 8 || position > question.text.length - 8) return;
     if (questionData.length >= 200) { setError('PDF는 최대 200문항까지 나눌 수 있습니다.'); return; }
     const [first, second] = splitPdfQuestion(question, position, questionData).map(part => classifyQuestion(part, standards));
     setQuestionData((current) => [...current.slice(0, selected), first, second, ...current.slice(selected + 1)]);
+    setFailedNumbers([]); setUnrequestedNumbers([]);
     setSelected(selected + 1);
   }
 
   function mergeWithPrevious() {
-    if (selected === 0) return;
+    if (operationRef.current || selected === 0) return;
     const previous = questionData[selected - 1];
     const current = questionData[selected];
     const questionCaptures = [...(previous.questionCaptures ?? []), ...(current.questionCaptures ?? [])].filter((capture, index, all) => all.findIndex((item) => item.image === capture.image) === index);
@@ -446,6 +499,7 @@ export default function Home() {
     const continuation = new RegExp(`^\\s*${sourceNumber}\\s*[.)]`).test(current.text) ? current.text : `${sourceNumber}. ${current.text}`;
     const merged = classifyQuestion({ ...previous, text: `${previous.text}\n${continuation}`, assessmentText: undefined, questionCaptures, captureReviewed: false, captureWarning: previous.captureWarning ?? current.captureWarning, textEdited:true, visualChoices:undefined, analysisWarning:undefined, figureImage: undefined, visionEnhanced: false, type: previous.type.replace('자동 추출', '수동 병합') }, standards);
     setQuestionData((items) => [...items.slice(0, selected - 1), merged, ...items.slice(selected + 1)]);
+    setFailedNumbers([]); setUnrequestedNumbers([]);
     setSelected(selected - 1);
   }
 
@@ -462,20 +516,25 @@ export default function Home() {
   const standardCount = standardGroups.size - Number(standardGroups.has('해당 없음'));
   const opening = isDemo && status !== 'analyzing';
   const allIndices = checkedQuestions.map((_, index) => index);
-  const flaggedIndices = allIndices.filter(index => checkedQuestions[index].validationFlags?.length);
-  const needsReview = flaggedIndices.length;
+  const flagged = allIndices.filter(index => checkedQuestions[index].validationFlags?.length);
+  const flaggedIndices = flagged.filter(index => hasWarning(checkedQuestions[index], warningsOnly ? warningFilter : 'all'));
+  const needsReview = flagged.length;
   const noFlags = checkedQuestions.length - needsReview;
   // Keep an edited row mounted when its last warning clears, until the teacher moves on.
-  const visibleIndices = warningsOnly ? allIndices.filter(index => index === selected || checkedQuestions[index].validationFlags?.length) : allIndices;
+  const visibleIndices = warningsOnly ? allIndices.filter(index => index === selected || hasWarning(checkedQuestions[index], warningFilter)) : allIndices;
   const position = visibleIndices.indexOf(selected);
   const activeStep = exportOpen ? 2 : status === 'analyzing' || isDemo || !questionData.length ? 0 : 1;
   const nextFlagged = flaggedIndices.find(index => index > selected) ?? flaggedIndices[0];
 
-  function openQuestion(index: number, revealRow = false) {
+  function openQuestion(index: number, revealRow = false, focusStandard = false) {
     setSelected(index);
     setInlineOpen(true);
     requestAnimationFrame(() => {
-      if (!wideReview) {
+      if (focusStandard) {
+        const standardSelect = document.getElementById('question-standard');
+        standardSelect?.focus({ preventScroll: true });
+        standardSelect?.scrollIntoView({ block: 'center' });
+      } else if (!wideReview) {
         const inspector = document.getElementById('question-inspector');
         inspector?.focus({ preventScroll: true });
         inspector?.scrollIntoView({ block: 'start' });
@@ -496,8 +555,15 @@ export default function Home() {
 
   function toggleWarnings() {
     setReviewTab('questions');
+    setWarningFilter('all');
     setWarningsOnly(!warningsOnly);
     if (!warningsOnly && needsReview && !flaggedIndices.includes(selected)) setSelected(flaggedIndices[0]);
+  }
+
+  function filterByWarning(kind: ReviewWarningKind | 'all') {
+    setWarningFilter(kind);
+    const first = flagged.find(index => hasWarning(checkedQuestions[index], kind));
+    if (first !== undefined && !hasWarning(checkedQuestions[selected], kind)) setSelected(first);
   }
 
   const currentQuestion = checkedQuestions[selected];
@@ -505,6 +571,7 @@ export default function Home() {
     <QuestionInspector key={`${fileName}-${selected}`}
       question={currentQuestion}
       catalog={standards}
+      canEditBoundary={!busy}
       canMerge={selected > 0}
       recognizing={recognizingQuestion === currentQuestion.number}
       canRecognize={!busy && Boolean(currentQuestion.questionCaptures?.length)}
@@ -605,6 +672,7 @@ export default function Home() {
             {visionAvailable && visionUsage && <span>토큰 {formatCompact(visionUsage.inputTokens + visionUsage.outputTokens)} · 앱 추정 ${visionUsage.estimatedUsd.toFixed(4)}{visionRemaining !== null ? ` · 잔액 $${visionRemaining.toFixed(4)}` : ''}</span>}
             {(desktopMode || localMode) && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void openApiConnectionSettings()} className="min-h-8 text-xs font-semibold text-primary sm:ml-auto"><SlidersHorizontal />API 연결 {visionAvailable ? '변경·사용량 보기' : '설정'}</Button>}
           </div>
+          {localMode && <LocalDraft work={draftWork} busy={busy} fileOperation={fileOperation} onRestore={resumeLocalDraft} />}
         </div>
 
         <div className="mt-4 min-w-0">
@@ -619,8 +687,10 @@ export default function Home() {
                 {visionError && <p role="alert" className="mt-2 max-w-2xl rounded-lg bg-red-50 px-3 py-2 text-sm font-medium leading-6 text-red-700">{visionError}</p>}
                 {(batchRunning || workspace.recognitionNotice) && <div className="mt-2 max-w-2xl rounded-lg border bg-muted/40 p-3">
                   <output aria-live="polite" className="block text-sm font-medium">{batchRunning
-                    ? batchProgress ? `전체 API 판독 · 응답 완료 ${batchProgress.completed}/${batchProgress.total}문항${batchProgress.current !== null ? ` · ${questionLabel(questionData.find(item => item.number === batchProgress.current) ?? { number: batchProgress.current })} 요청 중` : ''}${batchStopping ? ' · 현재 문항 후 중단 대기' : ''}` : '전체 API 판독 준비 중'
+                    ? batchProgress ? `${batchLabel} API 판독 · 응답 완료 ${batchProgress.completed}/${batchProgress.total}문항${batchProgress.current !== null ? ` · ${questionLabel(questionData.find(item => item.number === batchProgress.current) ?? { number: batchProgress.current })} 요청 중` : ''}${batchStopping ? ' · 현재 문항 후 중단 대기' : ''}` : batchLabel + ' API 판독 준비 중'
                     : workspace.recognitionNotice}</output>
+                  {!batchRunning && failedNumbers.length > 0 && <Button size="sm" variant="outline" className="mt-2 mr-2" disabled={busy} onClick={() => void runBatch(failedNumbers)}>실패 문항만 재시도 ({failedNumbers.length})</Button>}
+                  {!batchRunning && unrequestedNumbers.length > 0 && <Button size="sm" variant="outline" className="mt-2" disabled={busy} onClick={() => setRecognitionPicker(unrequestedNumbers)}>미요청 문항 선택 ({unrequestedNumbers.length})</Button>}
                   {batchRunning && batchProgress && <Button size="sm" variant="outline" className="mt-2" disabled={batchStopping} onClick={() => { batchStopRef.current = true; setBatchStopping(true); }}>현재 문항 후 중단</Button>}
                 </div>}
                 {workspace.conflicts.map(conflict => {
@@ -652,7 +722,8 @@ export default function Home() {
             </div>
             {!isDemo && status !== 'analyzing' && <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" variant="secondary" disabled={busy || status !== 'ready' || !questionData.length} onClick={() => setAnswerOpen(true)}>정답 파일 연결</Button>
-              <Button size="sm" variant="secondary" title={isHwpx ? '이미지 판독에는 원본 PDF의 페이지 캡처가 필요합니다.' : undefined} disabled={busy || isHwpx || status !== 'ready' || !questionData.length} onClick={() => void recognizeAllQuestions()}>{batchRunning ? <LoaderCircle className="animate-spin" /> : <Sparkles />}{batchRunning ? '전체 API 판독 중…' : '전체 문항 API 판독'}</Button>
+              <Button size="sm" variant="secondary" disabled={busy || isHwpx || !questionData.some(q => q.questionCaptures?.length)} onClick={() => setRecognitionPicker([])}><Sparkles />선택 문항 API 판독</Button>
+              <Button size="sm" variant="secondary" title={isHwpx ? '이미지 판독에는 원본 PDF의 페이지 캡처가 필요합니다.' : undefined} disabled={busy || isHwpx || status !== 'ready' || !questionData.length} onClick={() => void runBatch()}>{batchRunning ? <LoaderCircle className="animate-spin" /> : <Sparkles />}{batchRunning && batchLabel === '전체' ? '전체 API 판독 중…' : '전체 문항 API 판독'}</Button>
             </div>}
 
             {status === 'analyzing' ? <AnalysisProgress progress={analysisState} detail={visionProgress} /> : <Tabs value={reviewTab} onValueChange={value => { setReviewTab(String(value)); if (value === 'standards') setWarningsOnly(false); }} className="mt-1">
@@ -662,6 +733,13 @@ export default function Home() {
                   <TabsTrigger value="standards" className="px-3"><ListFilter /> 성취기준별 보기</TabsTrigger>
                 </TabsList>
                 <div className="flex flex-wrap items-center gap-2 pb-1">
+                  {warningsOnly && <NativeSelect aria-label="경고 유형" value={warningFilter} onChange={e => filterByWarning(e.target.value as ReviewWarningKind | 'all')}>
+                    <NativeSelectOption value="all">모든 경고 ({needsReview})</NativeSelectOption>
+                    {(Object.keys(warningLabels) as ReviewWarningKind[]).map(kind => {
+                      const count = flagged.filter(index => hasWarning(checkedQuestions[index], kind)).length;
+                      return <NativeSelectOption key={kind} value={kind} disabled={!count}>{warningLabels[kind]} ({count})</NativeSelectOption>;
+                    })}
+                  </NativeSelect>}
                   <Badge variant="secondary" className="bg-emerald-50 text-emerald-700">자동 경고 없음 {noFlags}</Badge>
                   <Button size="sm" variant={warningsOnly ? 'default' : 'outline'} disabled={!needsReview && !warningsOnly} aria-pressed={warningsOnly} onClick={toggleWarnings}><ListFilter />확인 필요만 보기 {needsReview}</Button>
                 </div>
@@ -674,7 +752,7 @@ export default function Home() {
                       <div className="flex items-center gap-2"><FolderOpen className="size-4 text-muted-foreground" /><span className="text-sm font-semibold">{warningsOnly ? '확인할 문항' : '문항 목록'}</span><span className="text-xs text-muted-foreground">{visibleIndices.length}개</span></div>
                       <div className="flex items-center gap-1"><Button onClick={() => openQuestion(visibleIndices[position - 1], true)} disabled={position <= 0} variant="ghost" size="icon-sm" aria-label="이전 문항"><ChevronLeft /></Button><span className="px-1 text-xs tabular-nums">{position + 1} / {visibleIndices.length}</span><Button onClick={() => openQuestion(visibleIndices[position + 1], true)} disabled={position < 0 || position >= visibleIndices.length - 1} variant="ghost" size="icon-sm" aria-label="다음 문항"><ChevronRight /></Button></div>
                     </div>
-                    {warningsOnly && !checkedQuestions[selected]?.validationFlags?.length && <output className="block px-4 py-2 text-sm text-muted-foreground">현재 문항의 경고가 해소되었습니다. 편집을 마칠 때까지 이 문항을 표시합니다.</output>}
+                    {warningsOnly && checkedQuestions[selected] && !hasWarning(checkedQuestions[selected], warningFilter) && <output className="block px-4 py-2 text-sm text-muted-foreground">현재 문항의 경고가 해소되었습니다. 편집을 마칠 때까지 이 문항을 표시합니다.</output>}
                     <div className="divide-y">
                       {!questionData.length && (
                         <Empty className="min-h-[360px] border-0">
@@ -700,6 +778,7 @@ export default function Home() {
                           </div>
                           <span className="col-start-2 flex items-center gap-2 self-center sm:col-start-auto">
                             <span className={`size-2 rounded-full ${question.validationFlags?.length ? 'bg-amber-400' : 'bg-emerald-500'}`} />
+                            {hasWarning(question, 'mapping') && <button type="button" className="rounded text-xs font-semibold text-primary underline underline-offset-2" aria-label={questionLabel(question) + ' 성취기준 경고 확인'} onClick={event => { event.stopPropagation(); openQuestion(index, false, true); }}>성취기준 확인</button>}
                             <span title="코드로 검사한 항목이며 경고가 없어도 원문 대조는 필요합니다" className="text-xs font-semibold tabular-nums text-muted-foreground">{question.validationFlags?.length ? `검토 ${question.validationFlags.length}건` : '경고 없음'}</span>
                             <ArrowRight className="size-4 text-muted-foreground transition group-hover:translate-x-0.5" />
                           </span>
@@ -734,6 +813,7 @@ export default function Home() {
           </div>
         </div>
       </section>
+      {recognitionPicker && <RecognitionPicker questions={checkedQuestions} initial={recognitionPicker} onClose={() => setRecognitionPicker(null)} onSelect={numbers => { setRecognitionPicker(null); void runBatch(numbers); }} />}
       {exportOpen && <ExportDialog fileName={fileName} questions={questionData} onClose={() => setExportOpen(false)} />}
       {bankOpen && <QuestionBank onClose={() => setBankOpen(false)} />}
       {answerOpen && <AnswerImportDialog questions={questionData} onApply={applyAnswers} onClose={() => setAnswerOpen(false)} />}
@@ -747,9 +827,10 @@ export default function Home() {
   );
 }
 
-function QuestionInspector({ question, catalog, canMerge, recognizing, canRecognize, canEditCapture, onEditCapture, onTextChange, onAnswerChange, onStandardChange, onSubjectChange, onRefresh, onRecognize, onSplit, onMerge, onCloseInline, onNextFlagged }: {
+function QuestionInspector({ question, catalog, canEditBoundary, canMerge, recognizing, canRecognize, canEditCapture, onEditCapture, onTextChange, onAnswerChange, onStandardChange, onSubjectChange, onRefresh, onRecognize, onSplit, onMerge, onCloseInline, onNextFlagged }: {
   question: AnalyzedQuestion;
   catalog: StandardRecord[];
+  canEditBoundary: boolean;
   canMerge: boolean;
   recognizing: boolean;
   canRecognize: boolean;
@@ -814,7 +895,17 @@ function QuestionInspector({ question, catalog, canMerge, recognizing, canRecogn
         {question.captureWarning && <output className="mb-3 block rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{question.captureWarning}</output>}
         {question.analysisWarning && <output className="mb-3 block rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{question.analysisWarning}</output>}
         {question.mappingReason && <p className="mb-3 rounded-lg bg-primary/5 px-3 py-2 text-sm">{question.mappingArea && <strong>{question.mappingArea} · </strong>}{question.mappingReason}</p>}
-        {!!question.validationFlags?.length && <details className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900"><summary className="cursor-pointer font-medium">자동 검토 항목 {question.validationFlags.length}건</summary><ul className="mt-2 list-disc space-y-1 pl-5">{question.validationFlags.map(flag=><li key={flag.code}>{flag.message}</li>)}</ul></details>}
+        {!!question.validationFlags?.length && <details className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900"><summary className="cursor-pointer font-medium">자동 검토 항목 {question.validationFlags.length}건</summary>{(Object.keys(warningLabels) as ReviewWarningKind[]).map(kind => {
+          const flags = question.validationFlags!.filter(flag => warningKind(flag) === kind);
+          if (!flags.length) return null;
+          return <div className="mt-3" key={kind}>
+            <strong>{warningLabels[kind]}</strong>
+            <ul className="my-1 list-disc space-y-1 pl-5">{flags.map(flag => <li key={flag.code}>{flag.message}</li>)}</ul>
+            {kind === 'mapping' && <Button variant="outline" size="sm" onClick={() => document.getElementById('question-standard')?.focus()}>성취기준 후보 확인</Button>}
+            {kind === 'capture' && <Button variant="outline" size="sm" disabled={!canEditCapture} onClick={onEditCapture}>원문 캡처 범위 확인</Button>}
+            {kind === 'recognition' && <Button variant="outline" size="sm" onClick={() => textRef.current?.focus()}>추출 본문 확인</Button>}
+          </div>;
+        })}</details>}
         {glyphWarning(question.text) && <output className="mb-3 block rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{glyphWarning(question.text)}</output>}
         <div className="mb-3 flex flex-wrap items-center gap-2"><Button variant="outline" disabled={!canEditCapture} onClick={onEditCapture}>캡처 범위 수정</Button><SourceComparison question={question} />{question.captureReviewed && <Badge className="bg-emerald-100 text-emerald-800">범위 확인 완료</Badge>}</div>
         {question.questionCaptures?.map((capture, index) => (
@@ -858,8 +949,8 @@ function QuestionInspector({ question, catalog, canMerge, recognizing, canRecogn
         </Button>
         <p className="mt-2 text-xs leading-5 text-muted-foreground">API 판독은 선택 사항입니다. 실행 전 문항 캡처·추출문 전송과 비용 가능성을 확인합니다. 문항 캡처가 없으면 먼저 캡처 범위를 지정하세요.</p>
         <div className="mt-3 grid grid-cols-2 gap-2">
-          <Button variant="outline" size="sm" disabled={question.sourceFormat === 'hwpx' || cursor < 8 || cursor > question.text.length - 8} onClick={() => onSplit(cursor)}>커서에서 문항 나누기</Button>
-          <Button variant="outline" size="sm" disabled={question.sourceFormat === 'hwpx' || !canMerge} onClick={onMerge}>이전 문항과 합치기</Button>
+          <Button variant="outline" size="sm" disabled={!canEditBoundary || question.sourceFormat === 'hwpx' || cursor < 8 || cursor > question.text.length - 8} onClick={() => onSplit(cursor)}>커서에서 문항 나누기</Button>
+          <Button variant="outline" size="sm" disabled={!canEditBoundary || question.sourceFormat === 'hwpx' || !canMerge} onClick={onMerge}>이전 문항과 합치기</Button>
         </div>
         <p className="mt-2 text-xs leading-5 text-muted-foreground">{question.sourceFormat === 'hwpx' ? 'HWPX는 정답·해설·그림의 문항별 연결을 보존하기 위해 여기서 분리·병합하지 않습니다. 경계가 틀리면 한글 원본을 수정해 다시 가져오세요.' : '경계가 틀리면 새 문항이 시작되는 위치에 커서를 놓고 나누세요.'}</p>
         {!question.questionCaptures?.length && question.figureImage && (

@@ -71,7 +71,7 @@ test('preserves table cell coordinates, spans, paragraph breaks and nested block
   assert.equal(block.cells[0].colSpan, 2);
   assert.equal(block.cells[1].plainText, '첫 줄\n둘째 줄');
   assert.match(block.text, /<br>/);
-  assert.ok(result.warnings.some((warning) => warning.includes('병합 셀')));
+  assert.deepEqual(require('../lib/question-content.ts').questionStructures(block.text)[0].spans, [{row:0,column:0,rowSpan:1,colSpan:2}]);
 });
 
 test('keeps unsupported native equations explicitly while converting supported math', async () => {

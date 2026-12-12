@@ -1,10 +1,11 @@
+import { formatTableSpans, parseTableSpans, validTableSpans, type TableSpan } from './table-spans';
 import { normalizeQuestionText } from './math-normalization';
 import { unformattedText } from './text-formatting';
 
 export type QuestionBlock =
   | { kind: 'text'; text: string }
   | { kind: 'box'; title: string; text: string; inferred?: boolean }
-  | { kind: 'table'; title: string; rows: string[][]; header: boolean };
+  | { kind: 'table'; title: string; rows: string[][]; header: boolean; spans?: TableSpan[] };
 
 const MAX_ROWS = 80;
 const MAX_COLUMNS = 16;
@@ -126,7 +127,9 @@ const separator = (row: string[] | null) =>
   Boolean(row?.length && row.every((cell) => /^:?-{3,}:?$/.test(cell)));
 
 function grid(lines: string[], title = ''): QuestionBlock | null {
-  const rows = lines.filter((line) => line.trim()).map(splitTableRow);
+  const content = lines.map(line => line.trim()).filter(Boolean);
+  const spec = content[0]?.startsWith('@spans ') ? content.shift() : undefined;
+  const rows = content.map(splitTableRow);
   if (!rows.length || rows.some((row) => !row) || rows.length > MAX_ROWS + 1)
     return null;
   const cells = rows as string[][];
@@ -137,7 +140,9 @@ function grid(lines: string[], title = ''): QuestionBlock | null {
     body.some((row) => row.length !== body[0].length)
   )
     return null;
-  return { kind: 'table', title, rows: body, header };
+  const spans = spec && parseTableSpans(spec, body);
+  if (spec && !spans) return null;
+  return { kind: 'table', title, rows: body, header, ...(spans && {spans}) };
 }
 
 /** Text is the sole saved source of truth: edits, review files and the bank round-trip together. */
@@ -291,6 +296,10 @@ export function questionTextFromBlocks(
       );
       if (block.header)
         lines.splice(1, 0, `| ${first.map(() => '---').join(' | ')} |`);
+      if (block.spans !== undefined) {
+        if (!validTableSpans(block.spans, rows as string[][])) return undefined;
+        if (block.spans.length) lines.unshift(formatTableSpans(block.spans));
+      }
       fragments.push(
         `:::table${block.title ? ` ${block.title}` : ''}\n${lines.join('\n')}\n:::`,
       );
@@ -411,7 +420,23 @@ export function approximateTextWidth(text: string, asciiWidth = 0.55) {
   return width;
 }
 
-export function tableColumnWeights(rows: string[][]) {
+export function tableColumnWeights(rows: string[][], spans?: TableSpan[]) {
+  if (spans?.length) {
+    const weights = rows[0].map(() => 6);
+    const mergedWidths = new Map(spans.map(span => [span.row * MAX_COLUMNS + span.column, span.colSpan]));
+    rows.forEach((row, r) => row.forEach((cell, c) => {
+      const count = mergedWidths.get(r * MAX_COLUMNS + c) ?? 1;
+      for (const line of cell.split('\n')) {
+        // Size by the printed formula. A unit such as \mathrm{m} is only one letter wide.
+        const printed = line.replace(/\\(?:mathrm|mathbf|mathit|text|left|right)\b/g, '')
+          .replace(/\\[a-zA-Z]+/g, '∗').replace(/[$^_{}]/g, '');
+        const perColumn = (approximateTextWidth(printed) + 2) / count;
+        for (let i = c; i < c + count; i++) weights[i] = Math.max(weights[i], perColumn);
+      }
+    }));
+    const maxWeight = Math.min(30, 2.4 * Math.min(...weights));
+    return weights.map(weight => Math.min(weight, maxWeight));
+  }
   // Cap widths so one long cell cannot starve its neighbours.
   return rows[0].map((_cell, col) => {
     let longest = 4;

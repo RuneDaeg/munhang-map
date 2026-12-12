@@ -33,15 +33,15 @@ test('every provider receives split-cell row fidelity and chemistry typography i
   for (const provider of ['openai', 'anthropic', 'gemini', 'compatible']) {
     const prompt = await capturePrompt(provider, context);
     assert.match(prompt, /부분 가로선[\s\S]*각각 별도 행/);
-    assert.match(prompt, /세로로 병합된 부모 제목[\s\S]*각 해당 행에 반복/);
-    assert.match(prompt, /반복 허용은 부모 제목뿐/);
+    assert.match(prompt, /가로·세로 병합이 확인되면 왼쪽 위 칸에만[\s\S]*덮이는 칸은 빈 문자열/);
+    assert.match(prompt, /독립된 칸에 실제로 반복되면 각각 보존/);
     assert.match(prompt, /모든 수치·단위와 열 대응을 그대로 보존/);
     assert.match(prompt, /blocks\.rows와 latexText의 :::table에 동일한 행 구분과 열 수/);
     assert.match(prompt, /분자식·이온식[\s\S]*\\mathrm\{\.\.\.\}/);
     assert.match(prompt, /숫자 아래첨자, 전하의 위첨자와 부호를 그대로 보존/);
     assert.match(prompt, /물리·수학 변수는 기본 수학 이탤릭을 유지/);
     assert.match(prompt, /기하 도형의 점 이름이나 유전자 기호/);
-    assert.doesNotMatch(prompt, /병합 셀은 첫 해당 칸에 한 번만 적고/);
+    assert.doesNotMatch(prompt, /각 해당 행에 반복/);
   }
 });
 

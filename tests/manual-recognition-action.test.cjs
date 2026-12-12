@@ -45,6 +45,7 @@ function setup() {
     },
     applyVisionStatus: () => {},
     setRecognizingQuestion: value => { state.recognizingQuestion = value; },
+    setFailedNumbers: () => {}, setUnrequestedNumbers: () => {},
     setVisionError: value => { calls.errors.push(value); },
     window: { confirm: message => {
       calls.confirmation.push(message);

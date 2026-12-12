@@ -35,7 +35,7 @@ test('merged-header interior separators do not create duplicate child tables', (
     ...[0, 1].flatMap(r => [item('행', 10, 45 + r * 20), ...[1, 2, 3].map((v, c) => item(String(v + r), 70 + c * 60, 45 + r * 20, 10))])];
   const tables = detectPdfStructures(items, rules).filter(s => s.kind === 'table');
   assert.equal(tables.length, 1);
-  assert.deepEqual(tables[0].rows.slice(1), [['행', '1', '2', '3'], ['행', '2', '3', '4']]);
+  assert.deepEqual(tables[0].rows.slice(1), [['','A','B','C'], ['행', '1', '2', '3'], ['행', '2', '3', '4']]);
 });
 
 test('exact PDF glyph advances split a partial underline without changing its letters', () => {

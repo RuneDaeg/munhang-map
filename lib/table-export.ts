@@ -5,6 +5,7 @@ import {
   tableColumnWeights,
   type QuestionBlock,
 } from './question-content';
+import { tableCellOwners, type TableSpan } from './table-spans';
 import { textRuns, unformattedText } from './text-formatting';
 import { latexToOmml } from './docx-math';
 import { measureHwpxMath } from './hwpx-math';
@@ -26,13 +27,22 @@ const escapeXml = (value: string) =>
 type GridBlock = Exclude<QuestionBlock, { kind: 'text' }>;
 const rowsOf = (block: GridBlock) =>
   block.kind === 'box' ? [[block.text]] : block.rows;
-const widthsOf = (rows: string[][], total: number) => {
-  const weights = tableColumnWeights(rows);
+const widthsOf = (rows: string[][], total: number, spans?: TableSpan[]) => {
+  const weights = tableColumnWeights(rows, spans);
   const sum = weights.reduce((a, b) => a + b, 0);
   const widths = weights.map((weight) => Math.floor((total * weight) / sum));
   widths[widths.length - 1] += total - widths.reduce((a, b) => a + b, 0);
   return widths;
 };
+
+function spanSize(sizes: number[], start: number, count: number) {
+  return sizes.slice(start, start + count).reduce((sum, size) => sum + size, 0);
+}
+
+function repeatTableHeader(block: GridBlock) {
+  return block.kind === 'table' && block.header &&
+    !block.spans?.some(span => span.row === 0 && span.rowSpan > 1);
+}
 
 // Newlines inside cases/matrices belong to one equation, not separate Word
 // paragraphs. Normalize the delimiters while retaining the complete math span.
@@ -106,37 +116,32 @@ export function docxQuestionContent(
           .join('');
       }
       const rows = rowsOf(block);
-      const widths = widthsOf(rows, availableWidth);
+      const widths = widthsOf(rows, availableWidth, block.kind === 'table' ? block.spans : undefined);
+      const owners = tableCellOwners(rows, block.kind === 'table' ? block.spans : undefined);
       const borders = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV']
         .map((side) => `<w:${side} w:val="single" w:sz="6" w:color="808080"/>`)
         .join('');
       return `${block.title ? docxParagraph(block.title, true, 'center', true, availableWidth, imageRun) : ''}<w:tbl><w:tblPr><w:tblW w:w="${availableWidth}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders>${borders}</w:tblBorders><w:tblCellMar><w:top w:w="150" w:type="dxa"/><w:left w:w="150" w:type="dxa"/><w:bottom w:w="150" w:type="dxa"/><w:right w:w="150" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${widths.map((width) => `<w:gridCol w:w="${width}"/>`).join('')}</w:tblGrid>${rows
         .map((row, r) => {
           const header = block.kind === 'table' && block.header && r === 0;
-          return `<w:tr>${block.kind === 'table' ? `<w:trPr><w:cantSplit/>${header ? '<w:tblHeader/>' : ''}</w:trPr>` : ''}${row
-            .map(
-              (cell, c) =>
-                `<w:tc><w:tcPr><w:tcW w:w="${widths[c]}" w:type="dxa"/><w:vAlign w:val="center"/>${header ? '<w:shd w:val="clear" w:fill="EAF0F4"/>' : ''}</w:tcPr>${
-                  block.kind === 'box' && cell.includes(':::')
-                    ? docxQuestionContent(cell, Math.max(1, widths[c] - 300), imageRun)
-                    : paragraphLines(cell)
-                        .map((line) =>
-                          docxParagraph(
-                            line,
-                            header,
-                            block.kind === 'table' &&
-                              unformattedText(cell).length < 15
-                              ? 'center'
-                              : 'left',
-                            false,
-                            Math.max(1, widths[c] - 300),
-                            imageRun,
-                          ),
-                        )
-                        .join('')
-                }</w:tc>`,
-            )
-            .join('')}</w:tr>`;
+          const cells = row.map((cell, c) => {
+            const owner = owners[r][c];
+            if (owner.column !== c) return '';
+            const width = spanSize(widths, c, owner.colSpan);
+            const innerWidth = Math.max(1, width - 300);
+            const continued = owner.row !== r;
+            const gridSpan = owner.colSpan > 1 ? `<w:gridSpan w:val="${owner.colSpan}"/>` : '';
+            const vMerge = owner.rowSpan > 1 ? `<w:vMerge w:val="${continued ? 'continue' : 'restart'}"/>` : '';
+            let content: string;
+            if (continued) content = '<w:p/>';
+            else if (block.kind === 'box' && cell.includes(':::')) content = docxQuestionContent(cell, innerWidth, imageRun);
+            else {
+              const align = block.kind === 'table' && unformattedText(cell).length < 15 ? 'center' : 'left';
+              content = paragraphLines(cell).map(line => docxParagraph(line, header, align, false, innerWidth, imageRun)).join('');
+            }
+            return `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${gridSpan}${vMerge}${header ? '<w:shd w:val="clear" w:fill="EAF0F4"/>' : ''}<w:vAlign w:val="center"/></w:tcPr>${content}</w:tc>`;
+          }).join('');
+          return `<w:tr>${block.kind === 'table' ? `<w:trPr><w:cantSplit/>${header && repeatTableHeader(block) ? '<w:tblHeader/>' : ''}</w:trPr>` : ''}${cells}</w:tr>`;
         })
         .join('')}</w:tbl>${docxParagraph('')}`;
     })
@@ -209,6 +214,27 @@ function hwpxLineHeight(line: string, availableWidth: number, imageSize?: HwpxCo
   return pictureHeight ? Math.max(estimate, pictureHeight + separatedTextHeight) : estimate;
 }
 
+function hwpxRowHeights(rows: string[][], widths: number[], owners: TableSpan[][], imageSize: HwpxContext['imageSize']) {
+  const heights = rows.map(() => 2800);
+  const merged: { owner: TableSpan; required: number }[] = [];
+  rows.forEach((row, r) => row.forEach((cell, c) => {
+    const owner = owners[r][c];
+    if (owner.row !== r || owner.column !== c) return;
+    const innerWidth = Math.max(1, spanSize(widths, c, owner.colSpan) - 1200);
+    const required = paragraphLines(cell).reduce((height, line) => height + hwpxLineHeight(line, innerWidth, imageSize), 1200);
+    if (owner.rowSpan === 1) heights[r] = Math.max(heights[r], required);
+    else merged.push({ owner, required });
+  }));
+  // Account for the height already provided by adjacent cells across all spanned rows.
+  for (const { owner, required } of merged) {
+    const deficit = required - spanSize(heights, owner.row, owner.rowSpan);
+    if (deficit <= 0) continue;
+    const increment = Math.ceil(deficit / owner.rowSpan);
+    for (let i = 0; i < owner.rowSpan; i++) heights[owner.row + i] += increment;
+  }
+  return heights;
+}
+
 export function hwpxQuestionContent(
   text: string,
   context: HwpxContext,
@@ -242,31 +268,28 @@ export function hwpxQuestionContent(
           Boolean(followedByTable && lineIndex === lines.length - 1))).join('');
       }
       const rows = rowsOf(block);
-      const widths = widthsOf(rows, 40000);
-      // Base template: 10pt body, 160% line spacing. Grow every cell in a row
-      // together; never squeeze text or reuse stale line-layout caches.
-      const heights = rows.map((row) =>
-        Math.max(
-          ...row.map((cell, col) =>
-            paragraphLines(cell).reduce((height, line) => height + hwpxLineHeight(line, Math.max(1, widths[col] - 1200), context.imageSize), 1200),
-          ),
-        ),
-      );
+      const widths = widthsOf(rows, 40000, block.kind === 'table' ? block.spans : undefined);
+      const owners = tableCellOwners(rows, block.kind === 'table' ? block.spans : undefined);
+      const heights = hwpxRowHeights(rows, widths, owners, context.imageSize);
       const paragraphId = context.nextId();
       const tableId = context.nextId();
       const height = heights.reduce((a, b) => a + b, 0);
-      const table = `<hp:p id="${paragraphId}" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:tbl id="${tableId}" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="${block.kind === 'table' && block.header ? 1 : 0}" rowCnt="${rows.length}" colCnt="${widths.length}" cellSpacing="0" borderFillIDRef="${context.border}" noAdjust="0"><hp:sz width="40000" widthRelTo="ABSOLUTE" height="${height}" heightRelTo="ABSOLUTE" protect="0"/><hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/><hp:outMargin left="0" right="0" top="400" bottom="400"/><hp:inMargin left="600" right="600" top="600" bottom="600"/>${rows
+      const table = `<hp:p id="${paragraphId}" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:tbl id="${tableId}" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="${repeatTableHeader(block) ? 1 : 0}" rowCnt="${rows.length}" colCnt="${widths.length}" cellSpacing="0" borderFillIDRef="${context.border}" noAdjust="0"><hp:sz width="40000" widthRelTo="ABSOLUTE" height="${height}" heightRelTo="ABSOLUTE" protect="0"/><hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/><hp:outMargin left="0" right="0" top="400" bottom="400"/><hp:inMargin left="600" right="600" top="600" bottom="600"/>${rows
         .map(
           (row, r) =>
             `<hp:tr>${row
               .map((cell, c) => {
+                const owner = owners[r][c];
+                if (owner.row !== r || owner.column !== c) return '';
+                const width = spanSize(widths, c, owner.colSpan);
+                const height = spanSize(heights, r, owner.rowSpan);
                 const header =
                   block.kind === 'table' && block.header && r === 0;
                 return `<hp:tc name="" header="${header ? 1 : 0}" hasMargin="1" protect="0" editable="0" dirty="1" borderFillIDRef="${header ? context.headerBorder : context.border}"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="CENTER" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">${paragraphLines(cell)
-                  .map((line) => context.paragraph(line, undefined, Math.max(1, widths[c] - 1200)))
+                  .map((line) => context.paragraph(line, undefined, Math.max(1, width - 1200)))
                   .join(
                     '',
-                  )}</hp:subList><hp:cellAddr colAddr="${c}" rowAddr="${r}"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="${widths[c]}" height="${heights[r]}"/><hp:cellMargin left="600" right="600" top="600" bottom="600"/></hp:tc>`;
+                  )}</hp:subList><hp:cellAddr colAddr="${c}" rowAddr="${r}"/><hp:cellSpan colSpan="${owner.colSpan}" rowSpan="${owner.rowSpan}"/><hp:cellSz width="${width}" height="${height}"/><hp:cellMargin left="600" right="600" top="600" bottom="600"/></hp:tc>`;
               })
               .join('')}</hp:tr>`,
         )

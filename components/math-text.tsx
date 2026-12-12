@@ -4,6 +4,7 @@ import { memo, useMemo } from 'react';
 import katex from 'katex';
 import { mathForRendering, normalizeQuestionText, splitMathText } from '../lib/math-normalization';
 import { parseQuestionContent, tableColumnWeights } from '../lib/question-content';
+import { tableCellOwners } from '../lib/table-spans';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
 import { textRuns } from '../lib/text-formatting';
 import { readSourceImages } from '../lib/question-context';
@@ -76,12 +77,17 @@ function ContentBlocks({ text, compact, images }: { text: string; compact: boole
         {block.title && <p className="mb-2 text-center font-semibold"><InlineMath text={block.title} images={images} /></p>}
         {block.text.includes(':::') ? <ContentBlocks text={block.text} compact={compact} images={images} /> : <InlineMath text={block.text} images={images} />}
       </section>;
-      const weights = tableColumnWeights(block.rows);
+      const weights = tableColumnWeights(block.rows, block.spans);
+      const owners = tableCellOwners(block.rows, block.spans);
+      // A native HTML rowspan cannot cross between thead and tbody.
+      const separateHeader = block.header && !block.spans?.some(s => s.row === 0 && s.rowSpan > 1);
       const total = weights.reduce((sum, width) => sum + width, 0);
       const renderRow = (row: string[], rowIndex: number, header = false) => <TableRow key={rowIndex}>
         {row.map((cell, col) => {
+          const span = owners[rowIndex][col];
+          if (span.row !== rowIndex || span.column !== col) return null;
           const Cell = header ? TableHead : TableCell;
-          return <Cell key={col} scope={header ? 'col' : undefined} className="h-auto whitespace-pre-wrap break-words border border-foreground/40 px-3 py-2 align-middle"><InlineMath text={cell} images={images} /></Cell>;
+          return <Cell key={col} rowSpan={span.rowSpan} colSpan={span.colSpan} scope={header ? (span.colSpan > 1 ? 'colgroup' : 'col') : undefined} className="h-auto whitespace-pre-wrap break-words border border-foreground/40 px-3 py-2 align-middle"><InlineMath text={cell} images={images} /></Cell>;
         })}
       </TableRow>;
       return <div key={index} className="my-4 min-w-0">
@@ -89,8 +95,8 @@ function ContentBlocks({ text, compact, images }: { text: string; compact: boole
         <Table className="table-fixed border-collapse" style={{minWidth:weights.length>3?Math.ceil(total*13):undefined}} tabIndex={weights.length>3?0:undefined} aria-label={contentLabel(block.title || '', images) || '문항 자료표'}>
           {block.title && <caption className="caption-top mb-2 text-center font-semibold"><InlineMath text={block.title} images={images} /></caption>}
           <colgroup>{weights.map((weight, col) => <col key={col} style={{ width: `${weight / total * 100}%` }} />)}</colgroup>
-          {block.header && <TableHeader className="bg-muted">{renderRow(block.rows[0], 0, true)}</TableHeader>}
-          <TableBody>{block.rows.slice(block.header ? 1 : 0).map((row, i) => renderRow(row, i))}</TableBody>
+          {separateHeader && <TableHeader className="bg-muted">{renderRow(block.rows[0], 0, true)}</TableHeader>}
+          <TableBody>{block.rows.map((row, i) => separateHeader && i === 0 ? null : renderRow(row, i, block.header && i === 0))}</TableBody>
         </Table>
       </div>;
     })}

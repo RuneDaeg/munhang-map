@@ -12,6 +12,7 @@ const { PROVIDERS, keyHint, normalizeConnection, providerInfo, recognize } = req
 const { createQuestionBank } = require('./question-bank.cjs');
 const { createReleaseChecker } = require('./release-check.cjs');
 const checkRelease = createReleaseChecker();
+const { createReviewDraft, handleDraft } = require('./review-draft.cjs');
 
 const HOST = '127.0.0.1';
 const SETTINGS_FILE = path.join(dataDirectory(), 'settings.json');
@@ -24,12 +25,16 @@ const rendererRoot = fs.existsSync(path.join(__dirname, 'renderer'))
 const settingsHtml = path.join(__dirname, 'settings.html');
 const state = loadState();
 const questionBank = createQuestionBank(path.join(dataDirectory(), 'question-bank'));
+const reviewDraft = createReviewDraft(dataDirectory());
 let runningRecognition = false;
 let localOrigin = '';
 
 const server = http.createServer(async (request, response) => {
   try {
     const url = new URL(request.url || '/', localOrigin || `http://${HOST}`);
+    if (/^\/api\/review-draft(?:\/|$)/.test(url.pathname)) {
+      return await handleDraft({store: reviewDraft, url, request, response, localOrigin, sendJson, securityHeaders});
+    }
     if (url.pathname === '/api/version-check') {
       if (request.method !== 'POST') return sendJson(response, 405, { error: '버전 확인 버튼으로 요청해 주세요.' });
       if (!localOrigin || request.headers.host !== new URL(localOrigin).host || request.headers['sec-fetch-site'] === 'cross-site') throw new Error('문항맵 로컬 화면에서만 버전을 확인할 수 있습니다.');

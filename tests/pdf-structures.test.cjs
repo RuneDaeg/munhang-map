@@ -120,7 +120,7 @@ test('ruled grids preserve their first row and cannot turn into an empty diagram
     ['B', '24'],
   ]);
 });
-test('merged heading retains leaf columns and associates its parent with each child', () => {
+test('merged heading retains its own row and spans above leaf columns', () => {
   const rules = [
     ...[20,120,220,320].map(x=>rule(x,20,x,140)),
     rule(170,40,170,140), rule(120,40,220,40),
@@ -130,7 +130,8 @@ test('merged heading retains leaf columns and associates its parent with each ch
     item('공원',40,70),item('94%',127,70),item('98%',180,70),item('2분',240,70),
     item('구청',40,110),item('91%',127,110),item('13%',180,110),item('5분',240,110)];
   const grid=detectPdfStructures(items,rules).find(t=>t.x===20 && t.y===20);
-  assert.deepEqual(grid.rows,[['장소','주차율 평일','주차율 주말','소요 시간'],['공원','94%','98%','2분'],['구청','91%','13%','5분']]);
+  assert.deepEqual(grid.spans,[{row:0,column:0,rowSpan:2,colSpan:1},{row:0,column:1,rowSpan:1,colSpan:2},{row:0,column:3,rowSpan:2,colSpan:1}]);
+  assert.deepEqual(grid.rows,[['장소','주차율','','소요 시간'],['','평일','주말',''],['공원','94%','98%','2분'],['구청','91%','13%','5분']]);
 });
 test('single-character circled column labels are genuine choice headings', () => {
   for(const headings of [['㉠','㉡'],['ⓐ','ⓑ']]) {

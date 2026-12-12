@@ -1,3 +1,4 @@
+import { formatTableSpans } from './table-spans';
 import { formatRuns, type TextRun } from './text-formatting';
 import { hwpxViewBox } from './hwpx-layout';
 
@@ -771,14 +772,14 @@ export async function parseHwpx(input: ArrayBuffer | Uint8Array | Blob): Promise
     const merged = cells.some((cell) => cell.rowSpan > 1 || cell.colSpan > 1);
     const nested = cells.some((cell) => cell.blocks.some((block) => block.kind === 'table'));
     const viewBox = hwpxViewBox(cells);
-    if (merged && !viewBox) warnings.add('병합 셀 정보는 보존했지만 편집 본문의 표에서는 병합 모양을 재현하지 못합니다. 원문과 대조해 주세요.');
+    const spanLine = merged ? formatTableSpans(cells.filter(cell => cell.rowSpan > 1 || cell.colSpan > 1)) + '\n' : '';
     if (viewBox) warnings.add('보기 표의 투명 배치 셀을 하나의 보기 상자로 정리했습니다. 원본 셀·문자·수식 정보는 보존했습니다.');
     if (nested || rows > 80 || columns > 16) warnings.add('중첩 표 또는 큰 표는 셀별 텍스트로 표시했습니다. 원문과 대조해 주세요.');
     const grid = Array.from({ length: rows }, () => Array.from({ length: columns }, () => ''));
     for (const cell of cells) grid[cell.row][cell.column] = cell.text;
     const text = viewBox ? `:::box ${viewBox.title}\n${viewBox.text}\n:::` : nested || rows > 80 || columns > 16
       ? cells.map((cell) => `[표 ${cell.row + 1}행 ${cell.column + 1}열]\n${cell.text}`).join('\n')
-      : `:::table\n${grid.map((row) => `| ${row.map((value) => value.replace(/\r\n?/g, '\n').replace(/\n/g, '<br>').replace(/\|/g, '\\|')).join(' | ')} |`).join('\n')}\n:::`;
+      : `:::table\n${spanLine}${grid.map((row) => `| ${row.map((value) => value.replace(/\r\n?/g, '\n').replace(/\n/g, '<br>').replace(/\|/g, '\\|')).join(' | ')} |`).join('\n')}\n:::`;
     const plainGrid = Array.from({ length: rows }, () => Array.from({ length: columns }, () => ''));
     for (const cell of cells) plainGrid[cell.row][cell.column] = cell.plainText;
     return { kind: 'table', rows, columns, cells, text, plainText: plainGrid.map((row) => row.join('\t')).join('\n'),

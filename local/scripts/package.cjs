@@ -12,6 +12,7 @@ fs.mkdirSync(output, { recursive: true });
 fs.cpSync(path.join(projectRoot, 'desktop', 'renderer-dist'), path.join(output, 'renderer'), { recursive: true });
 for (const [source, target] of [
   ['local/server.cjs', 'server.cjs'],
+  ['local/review-draft.cjs', 'review-draft.cjs'],
   ['local/question-bank.cjs', 'question-bank.cjs'],
   ['local/release-check.cjs', 'release-check.cjs'],
   ['local/settings.html', 'settings.html'],

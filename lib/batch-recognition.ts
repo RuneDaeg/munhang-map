@@ -25,6 +25,7 @@ export async function recognizeQuestionBatch(
   if (missing.length) throw new Error(`${missing.map(questionLabel).join(', ')}의 문항 캡처가 없습니다. 범위를 지정한 후 전체 판독을 실행하세요.`);
   const updates: Array<{ source: AnalyzedQuestion; question: AnalyzedQuestion }> = [];
   const warnings: string[] = [], failures: string[] = [];
+  const failedNumbers: number[] = [];
   let completed = 0, attempted = 0, stopped = false;
   options.onProgress({ total: questions.length, completed, current: null });
   for (const source of questions) {
@@ -40,6 +41,7 @@ export async function recognizeQuestionBatch(
       warnings.push(...result.warnings);
       completed++;
     } catch (reason) {
+      failedNumbers.push(source.number);
       failures.push(`${questionLabel(source)}: ${reason instanceof Error ? reason.message : 'API 판독 실패'}`);
       // Authentication, budget, network, or malformed response may affect the
       // remaining exam too. Do not automatically repeat a failing paid call.
@@ -49,5 +51,5 @@ export async function recognizeQuestionBatch(
   }
   if (completed < questions.length && options.shouldStop()) stopped = true;
   options.onProgress({ total: questions.length, completed, current: null });
-  return { updates, warnings, failures, completed, attempted, total: questions.length, stopped };
+  return { updates, warnings, failures, failedNumbers, unrequestedNumbers: questions.slice(attempted).map(q => q.number), completed, attempted, total: questions.length, stopped };
 }

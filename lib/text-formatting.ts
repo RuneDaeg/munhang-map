@@ -38,11 +38,14 @@ export function formatRuns(runs: TextRun[]) {
     if (/^\s*:::/.test(line)) {
       protectedChars.fill(1, start, start + line.length);
       table = /^\s*:::table\b/.test(line);
+    } else if (table && /^\s*@spans /.test(line)) {
+      protectedChars.fill(1, start, start + line.length);
     } else if (table && /^\s*\|/.test(line)) {
       if (/^\s*\|[\s:|-]+$/.test(line))
         protectedChars.fill(1, start, start + line.length);
       else {
         let math = false;
+        let cellStart = 0;
         for (let c = 0; c < line.length; c++) {
           if (line[c - 1] === '\\') continue;
           if (
@@ -50,7 +53,11 @@ export function formatRuns(runs: TextRun[]) {
             (math || !/^\$\d+(?:[.,]\d+)*\s*(?:\||$)/.test(line.slice(c)))
           )
             math = !math;
-          if (line[c] === '|' && !math) protectedChars[start + c] = 1;
+          if (line[c] === '|' && !math) {
+            protectedChars[start + c] = 1;
+            if (!line.slice(cellStart,c).trim()) protectedChars.fill(1,start + cellStart,start + c);
+            cellStart = c + 1;
+          }
         }
       }
     }

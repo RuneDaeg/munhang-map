@@ -7,7 +7,8 @@ import { freePdfQuestionId } from './pdf-question-edit';
 
 const format = 'munhang-map-review';
 export const MAX_REVIEW_FILE_BYTES = 80_000_000;
-type ReviewOptions = { includeCaptureImages?: boolean };
+export const MAX_DRAFT_REVIEW_BYTES = 160_000_000;
+type ReviewOptions = { includeCaptureImages?: boolean; forLocalDraft?: boolean };
 
 export class ReviewSizeError extends Error {
   constructor() {
@@ -48,6 +49,11 @@ function restoreSplitIds(questions: AnalyzedQuestion[], hwpx: boolean) {
 export function serializeReview(fileName: string, questions: AnalyzedQuestion[], sourcePages: string[], options: ReviewOptions = {}) {
   const hwpx = !sourcePages.length && questions.every(hasHwpxIdentity) && new Set(questions.map(question => question.sourceFingerprint)).size === 1;
   if (questions.length > (hwpx ? 1000 : 200)) throw new Error('검토 파일은 PDF 200문항, HWPX 1,000문항까지 저장할 수 있습니다.');
+  const byteLimit = options.forLocalDraft ? MAX_DRAFT_REVIEW_BYTES : MAX_REVIEW_FILE_BYTES;
+  function tooLarge() {
+    if (options.forLocalDraft) throw new Error('작업 초안이 160MB를 넘습니다. 검토 JSON으로 별도 저장하세요.');
+    throw new ReviewSizeError();
+  }
   const captureImages = new Map<string, number>();
   let encodedImageBytes = 0;
   function saveRegion({ page, box, image }: QuestionCapture) {
@@ -56,14 +62,14 @@ export function serializeReview(fileName: string, questions: AnalyzedQuestion[],
     if (imageIndex === undefined) {
       if (!validPdfCapturePng(image)) throw new Error('문항 캡처 PNG가 올바르지 않습니다.');
       encodedImageBytes += image.length;
-      if (encodedImageBytes > MAX_REVIEW_FILE_BYTES) throw new ReviewSizeError();
+      if (encodedImageBytes > byteLimit) tooLarge();
       imageIndex = captureImages.size;
       captureImages.set(image, imageIndex);
     }
     return { page, box, imageIndex };
   }
   const savedQuestions = questions.map((question) => ({
-    number: question.number, type: question.type, text: normalizeQuestionText(question.text),
+    number: question.number, type: question.type, text: options.forLocalDraft ? question.text : normalizeQuestionText(question.text),
     standardCode: question.standardCode, standard: question.standard, domain: question.domain, confidence: question.confidence,
     examSubject: question.examSubject, selectedSubjectKey: question.selectedSubjectKey,
     captureReviewed: question.captureReviewed, captureWarning: question.captureWarning, visionEnhanced: question.visionEnhanced,
@@ -78,14 +84,14 @@ export function serializeReview(fileName: string, questions: AnalyzedQuestion[],
     captureImages: captureImages.size ? [...captureImages.keys()] : undefined,
   });
   // UTF-8 is at most three bytes per JS code unit. Only measure large files.
-  if (json.length > MAX_REVIEW_FILE_BYTES || (json.length * 3 > MAX_REVIEW_FILE_BYTES && new Blob([json]).size > MAX_REVIEW_FILE_BYTES)) {
-    if (captureImages.size) throw new ReviewSizeError();
+  if (json.length > byteLimit || (json.length * 3 > byteLimit && new Blob([json]).size > byteLimit)) {
+    if (captureImages.size || options.forLocalDraft) tooLarge();
     throw new Error('검토 파일이 80MB를 넘습니다. 원본 시험지를 나누어 불러와 주세요.');
   }
   return json;
 }
 
-export async function parseReview(content: string) {
+export async function parseReview(content: string, options: Pick<ReviewOptions, 'forLocalDraft'> = {}) {
   const value = JSON.parse(content);
   if (value?.format !== format || value.version !== 1 || typeof value.fileName !== 'string' || !Array.isArray(value.sourcePages) || value.sourcePages.length > 200 || !value.sourcePages.every((image: unknown) => typeof image === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image)) || !Array.isArray(value.questions) || !value.questions.length || value.questions.length > 1000) throw new Error('문항맵에서 저장한 검토 파일인지 확인해 주세요.');
   const sourcePages: string[] = value.sourcePages;
@@ -115,7 +121,7 @@ export async function parseReview(content: string) {
     }
     questions.push({
       ...readQuestionContext(item,sourcePages.length),
-      number: item.number, type: item.type, text: normalizeQuestionText(item.text),
+      number: item.number, type: item.type, text: options.forLocalDraft ? item.text : normalizeQuestionText(item.text),
       standardCode: item.standardCode, standard: item.standard, domain: item.domain, confidence: item.confidence,
       selectedSubjectKey: typeof item.selectedSubjectKey === 'string' ? item.selectedSubjectKey : undefined,
       examSubject: subject ? { label: subject.label, headerText: subject.headerText, page: subject.page, subjectKeys: subject.subjectKeys } : undefined,

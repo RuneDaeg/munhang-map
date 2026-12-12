@@ -31,11 +31,15 @@ async function main() {
     browser = await chromium.launch();
     const context = await browser.newContext({ viewport: { width: 1440, height: 800 }, serviceWorkers: 'block' });
     const status = { available: false, local:true, model:'mock', providerLabel:'테스트', usage:{requests:0,inputTokens:0,outputTokens:0,estimatedUsd:0} };
-    let respond, sent = 0;
+    let respond, sent = 0, automaticReply = false, failNumber = null;
+    const paidNumbers = [];
+    let cancelConfirmation = false;
+    let confirmationMessage = '';
     const unexpected = [];
     await context.route('**/*', async route => {
       const { origin: host, pathname } = new URL(route.request().url());
       if (host !== origin) { unexpected.push(host); return route.abort(); }
+      if (pathname === '/api/review-draft' && route.request().method() === 'GET') return route.continue();
       if (pathname === '/api/version-check') {
         const { version } = require('../package.json');
         return route.fulfill({json:{version, releaseUrl:`https://github.com/RuneDaeg/munhang-map/releases/tag/v${version}`, downloadUrl:null, checkedAt:new Date().toISOString()}});
@@ -45,9 +49,12 @@ async function main() {
         if (route.request().method() === 'GET') return route.fulfill({json:status});
         const q = route.request().postDataJSON().questions[0];
         sent++;
-        await new Promise(resolve => { respond = resolve; });
+        paidNumbers.push(q.number);
+        if (q.number === failNumber) return route.fulfill({status:503,json:{error:'모의 서비스 오류'}});
+        if (!automaticReply) await new Promise(resolve => { respond = resolve; });
         return route.fulfill({json:{questions:[{number:q.number,latexText:q.text + ' 모의응답 ' + sent,choices:[],hasFigure:false}]}});
       }
+      if (pathname === '/api/review-draft' || pathname.startsWith('/api/review-draft/')) return route.continue();
       if (pathname.startsWith('/api/')) { unexpected.push(pathname); return route.abort(); }
       return route.continue();
     });
@@ -55,7 +62,10 @@ async function main() {
     p.setDefaultTimeout(8000);
     const errors = [];
     p.on('pageerror', error => errors.push(error.message));
-    p.on('dialog', dialog => dialog.accept());
+    p.on('dialog', dialog => {
+      confirmationMessage = dialog.message();
+      return cancelConfirmation ? dialog.dismiss() : dialog.accept();
+    });
     const button = name => p.getByRole('button',{name,exact:true});
     const activeStep = p.locator('[aria-current="step"]:visible');
     const rows = p.locator('article[aria-label$="추출 문항"]');
@@ -243,6 +253,63 @@ async function main() {
     await expect(inspector).toHaveAttribute('aria-label','1번 문항 정보');
     const reopened = JSON.parse(await download('검토 JSON 저장'));
     assert.deepEqual(reopened.questions.map(q=>[q.number,q.text,q.answer]), splitQuestions.map(q=>[q.number,q.text,q.answer]));
+    automaticReply = true;
+    const review = {...pdf, questions:Array.from({length:12}, (_, i) => ({
+      ...pdf.questions[0], number:i+1, text:(i+1) + '. ' + pdf.questions[0].text.slice(3),
+      ...(i === 2 && {analysisWarning:'추출문 표기 확인'}),
+    }))};
+    await reviewInput.setInputFiles({name:'routing.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(review))});
+    await expect(rows).toHaveCount(12);
+    const before = paidNumbers.length;
+    await filter.click();
+    await p.getByLabel('경고 유형').selectOption('recognition');
+    await expect(rows).toHaveCount(1);
+    await p.getByLabel('경고 유형').selectOption('mapping');
+    await expect(rows).toHaveCount(12);
+    await button('9번 성취기준 경고 확인').click();
+    await expect(inspector).toHaveAttribute('aria-label','9번 문항 정보');
+    await expect(p.getByLabel('성취기준 후보',{exact:true})).toBeFocused();
+    assert.equal(paidNumbers.length, before);
+    await button('선택 문항 API 판독').click();
+    let picker = p.getByRole('dialog',{name:'API로 판독할 문항 선택'});
+    await expect(picker.getByRole('checkbox',{checked:true})).toHaveCount(0);
+    await button('판독 경고만 선택 (1)').click();
+    await expect(picker.getByRole('checkbox',{checked:true})).toHaveCount(1);
+    await expect(picker.getByLabel('3번 판독 선택',{exact:true})).toBeChecked();
+    cancelConfirmation = true;
+    await button('전송 대상 확인').click();
+    await expect(picker).toHaveCount(0);
+    await expect.poll(() => confirmationMessage).toMatch(/전송 대상 · 3번/);
+    await expect(button('선택 문항 API 판독')).toBeEnabled();
+    assert.equal(paidNumbers.length, before);
+    cancelConfirmation = false;
+    await button('선택 문항 API 판독').click();
+    picker = p.getByRole('dialog',{name:'API로 판독할 문항 선택'});
+    for (const n of [3,6,9]) await picker.getByLabel(n+'번 판독 선택',{exact:true}).check();
+    failNumber = 6;
+    await button('전송 대상 확인').click();
+    await expect(button('실패 문항만 재시도 (1)')).toBeEnabled();
+    assert.match(confirmationMessage,/전송 대상 · 3번, 6번, 9번/);
+    assert.deepEqual(paidNumbers.slice(before),[3,6]);
+    failNumber = null;
+    await button('실패 문항만 재시도 (1)').click();
+    await expect(button('실패 문항만 재시도 (1)')).toHaveCount(0);
+    await expect.poll(() => paidNumbers.slice(before)).toEqual([3,6,6]);
+    await expect(button('선택 문항 API 판독')).toBeEnabled();
+    assert.match(confirmationMessage,/전송 대상 · 6번/);
+    assert.deepEqual(paidNumbers.slice(before),[3,6,6]);
+    await button('미요청 문항 선택 (1)').click();
+    await expect(p.getByLabel('9번 판독 선택',{exact:true})).toBeChecked();
+    await button('전송 대상 확인').click();
+    await expect(button('미요청 문항 선택 (1)')).toHaveCount(0);
+    await expect.poll(() => paidNumbers.slice(before)).toEqual([3,6,6,9]);
+    await expect(button('선택 문항 API 판독')).toBeEnabled();
+    await button('선택 문항 API 판독').click();
+    for (const n of [2,4,8]) await p.getByLabel(n+'번 판독 선택',{exact:true}).check();
+    await button('전송 대상 확인').click();
+    await expect(p.getByText(/선택 API 판독 처리 완료 · 응답 완료 3\/3문항/)).toBeVisible();
+    assert.deepEqual(paidNumbers.slice(before+4),[2,4,8]);
+    console.log('PASS warning routing, choose three, cancellation, failed-only retry and unrequested resume');
     assert.deepEqual(errors,[]); assert.deepEqual(unexpected,[]);
     console.log('PASS delayed API, split and JSON round trip');
   } finally {

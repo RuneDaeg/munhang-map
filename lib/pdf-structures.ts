@@ -1,4 +1,5 @@
 import type { CaptureBox, PageText } from './pdf-layout';
+import { tableCellOwners, type TableSpan } from './table-spans';
 import { questionTextFromBlocks } from './question-content';
 import { detectChoicePanels, detectDialogue } from './pdf-reading-order';
 import { styledItemText, detectRangeBrackets } from './pdf-source-formatting';
@@ -12,6 +13,7 @@ export type PdfStructure = Area & {
   text: string;
   title: string;
   rows: string[][];
+  spans?: TableSpan[];
   header: boolean;
   sourceItems?: PageText[];
   orderY?: number;
@@ -219,81 +221,76 @@ function covered(lines: Rule[], y: number, left: number, right: number) {
   return total / (right - left);
 }
 
-/** Recover body rows whose rule stops at a row-spanning label cell. */
-function splitBodyRows(
-  content: PageText[],
-  rules: Rule[],
-  vertical: Rule[],
-  xs: number[],
-  ys: number[],
-): { ys: number[]; rows: string[][] } | undefined {
-  // A short divider is structural only when both ends meet established rows.
-  // In-cell answer boxes and diagram strokes do not establish new boundaries.
-  const shortDividers = vertical.filter(
-    (v) =>
-      v.x1 > xs[0] + 2 && v.x1 < xs.at(-1)! - 2 &&
-      v.y1 >= ys[1] - 2 && v.y2 <= ys.at(-1)! + 2 &&
-      ys.some((y) => Math.abs(y - v.y1) < 2) &&
-      ys.some((y) => Math.abs(y - v.y2) < 2),
-  );
-  const fineXs = unique([...xs, ...shortDividers.map((v) => v.x1)]);
-  const partialYs = unique(rules.filter(
-    (r) =>
-      Math.abs(r.y2 - r.y1) < 1 &&
-      r.y1 > ys[1] + 2 && r.y1 < ys.at(-1)! - 2 &&
-      !ys.some((y) => Math.abs(y - r.y1) < 2) &&
-      fineXs.some((x) => Math.abs(x - r.x1) < 2) &&
-      fineXs.some((x) => Math.abs(x - r.x2) < 2) &&
-      // A real split crosses at least one complete existing column.
-      xs.slice(0, -1).some((x, c) =>
-        covered(rules, r.y1, x, xs[c + 1]) > 0.9,
-      ),
-  ).map((r) => r.y1));
-  if (!partialYs.length) return;
-  const fineYs = unique([...ys, ...partialYs]);
-  if (fineXs.length > 33 || fineYs.length > 81) return;
-
-  // Build actual cells from the fine grid. Missing boundaries join cells, so
-  // a multi-line shared label is read once as a phrase, then linked to each row.
-  const columns = fineXs.length - 1, rows = fineYs.length - 1;
-  const parent = Array.from({ length: columns * rows }, (_, i) => i);
-  const root = (i: number): number =>
-    parent[i] === i ? i : (parent[i] = root(parent[i]));
-  const join = (a: number, b: number) => { parent[root(b)] = root(a); };
-  const transposed = rules.map((r) => ({ x1:r.y1, y1:r.x1, x2:r.y2, y2:r.x2 }));
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < columns; c++) {
-      const cell = r * columns + c;
-      if (c + 1 < columns && covered(transposed, fineXs[c + 1], fineYs[r], fineYs[r + 1]) < 0.5)
-        join(cell, cell + 1);
-      if (r + 1 < rows && covered(rules, fineYs[r + 1], fineXs[c], fineXs[c + 1]) < 0.5)
-        join(cell, cell + columns);
-    }
+/** Recover partial rulings only when they connect to the established grid. */
+function measuredGrid(
+  content: PageText[], rules: Rule[], baseXs: number[], baseYs: number[],
+) {
+  let xs = baseXs, ys = baseYs;
+  const near = (values: number[], coordinate: number) => values.some(v => Math.abs(v - coordinate) < 2);
+  const horizontal = rules.filter(l => l.y2 - l.y1 < 1 && l.x2 - l.x1 > 2 &&
+    l.x1 >= xs[0] - 2 && l.x2 <= xs.at(-1)! + 2 && l.y1 >= ys[0] - 2 && l.y1 <= ys.at(-1)! + 2);
+  const vertical = rules.filter(l => l.x2 - l.x1 < 1 && l.y2 - l.y1 > 2 &&
+    l.y1 >= ys[0] - 2 && l.y2 <= ys.at(-1)! + 2 && l.x1 >= xs[0] - 2 && l.x1 <= xs.at(-1)! + 2);
+  const hitsHorizontal = (x: number, y: number) => near(ys, y) &&
+    horizontal.some(h => Math.abs(h.y1 - y) < 2 && h.x1 <= x + 2 && h.x2 >= x - 2);
+  const hitsVertical = (x: number, y: number) => near(xs, x) &&
+    (Math.abs(x - xs[0]) < 2 || Math.abs(x - xs.at(-1)!) < 2 ||
+      vertical.some(v => Math.abs(v.x1 - x) < 2 && v.y1 <= y + 2 && v.y2 >= y - 2));
+  // A T-junction at a newly discovered subdivision can anchor another edge.
+  // A floating rectangle in a data cell cannot seed its own subdivisions.
+  for (;;) {
+    const before = xs.length + ys.length;
+    xs = unique([...xs, ...vertical.filter(v => hitsHorizontal(v.x1,v.y1) && hitsHorizontal(v.x1,v.y2)).map(v => v.x1)]);
+    ys = unique([...ys, ...horizontal.filter(h => hitsVertical(h.x1,h.y1) && hitsVertical(h.x2,h.y1)).map(h => h.y1)]);
+    if (xs.length > 17 || ys.length > 81) return;
+    if (xs.length + ys.length === before) break;
   }
-  const cellItems = new Map<number, PageText[]>();
-  const interval = (bounds: number[], value: number) =>
-    Math.max(0, Math.min(bounds.length - 2, bounds.findIndex((n) => n > value) - 1));
-  for (const item of content) {
-    const c = interval(fineXs, Math.min(item.x + item.width / 2, fineXs.at(-1)! - .01));
-    const r = interval(fineYs, Math.min(item.y + item.height / 2, fineYs.at(-1)! - .01));
-    const id = root(r * columns + c);
-    if (!cellItems.has(id)) cellItems.set(id, []);
-    cellItems.get(id)!.push(item);
-  }
-  const cellText = new Map(
-    [...cellItems].map(([id, items]) => [id, cellTextOf(items)]),
-  );
-  return {
-    ys: fineYs,
-    rows: fineYs.slice(0, -1).map((_y, r) => xs.slice(0, -1).map((x, c) => {
-      const cells = new Set<number>();
-      for (let sub = 0; sub < columns; sub++) {
-        const center = (fineXs[sub] + fineXs[sub + 1]) / 2;
-        if (center > x && center < xs[c + 1]) cells.add(root(r * columns + sub));
-      }
-      return [...cells].map((id) => cellText.get(id) ?? '').filter(Boolean).join(' ');
-    })),
+  if (ys.length < 3) return;
+  const columns = xs.length - 1, rowCount = ys.length - 1;
+  const parent = Array.from({ length: columns * rowCount }, (_, i) => i);
+  const root = (i: number): number => parent[i] === i ? i : (parent[i] = root(parent[i]));
+  const join = (a: number,b: number) => { parent[root(b)] = root(a); };
+  const transposed = vertical.map(v => ({x1:v.y1,y1:v.x1,x2:v.y2,y2:v.x2}));
+  const walls: Array<[number,number]> = [];
+  const boundary = (a: number, b: number, coverage: number) => {
+    if (coverage < 0.1) join(a,b);
+    else walls.push([a,b]);
   };
+  for (let r = 0; r < rowCount; r++) for (let c = 0; c < columns; c++) {
+    const id = r * columns + c;
+    if (c + 1 < columns) boundary(id, id + 1, covered(transposed, xs[c+1], ys[r], ys[r+1]));
+    if (r + 1 < rowCount) boundary(id, id + columns, covered(horizontal, ys[r+1], xs[c], xs[c+1]));
+  }
+  const members = new Map<number,number[]>();
+  for (let i = 0; i < parent.length; i++) {
+    const id = root(i);
+    if (!members.has(id)) members.set(id,[]);
+    members.get(id)!.push(i);
+  }
+  // Reject L-shaped groups and rectangles that still contain a painted divider.
+  const uncertain = new Set(walls.filter(([a,b]) => root(a) === root(b)).map(([a]) => root(a)));
+  const spans: TableSpan[] = [];
+  for (const [id,cells] of members) {
+    if (cells.length < 2 || uncertain.has(id)) continue;
+    const row = Math.floor(cells[0] / columns), column = Math.min(...cells.map(i => i % columns));
+    const rowSpan = Math.floor(cells.at(-1)! / columns) + 1 - row;
+    const colSpan = Math.max(...cells.map(i => i % columns)) + 1 - column;
+    if (rowSpan * colSpan === cells.length) spans.push({row,column,rowSpan,colSpan});
+  }
+  const rows = Array.from({length:rowCount}, () => Array<string>(columns).fill(''));
+  const owners = tableCellOwners(rows, spans);
+  const cellItems = new Map<TableSpan,PageText[]>();
+  const interval = (edges: number[], center: number) => {
+    const index = edges.findIndex(x => x > center);
+    return index < 0 ? edges.length - 2 : Math.max(0, index - 1);
+  };
+  for (const item of content) {
+    const anchor = owners[interval(ys,item.y + item.height/2)][interval(xs,item.x + item.width/2)];
+    if (!cellItems.has(anchor)) cellItems.set(anchor,[]);
+    cellItems.get(anchor)!.push(item);
+  }
+  for (const [anchor,items] of cellItems) rows[anchor.row][anchor.column] = cellTextOf(items);
+  return {xs,ys,rows,owners,spans};
 }
 
 /** Conservative geometry recovery, including a split top border around a 보기 heading. */
@@ -377,7 +374,7 @@ export function detectPdfStructures(
     }
     xs.sort((a,b) => a-b);
     const content = items.filter((i) => inside(i, area));
-    let ys = unique([
+    const fullYs = unique([
       top,
       ...rules
         .filter(
@@ -390,48 +387,24 @@ export function detectPdfStructures(
         .map((r) => r.y1),
       bottom,
     ]);
-    if (
-      (xs.length >= 3 || (xs.length === 2 && !vertical.some(v =>
-        v.x1 > area.x + 2 && v.x1 < area.x + area.width - 2 &&
-        v.y1 >= top - 2 && v.y2 <= bottom + 2))) &&
-      ys.length >= 3 &&
-      xs.length <= 17 &&
-      ys.length <= 81
-    ) {
-      const split = splitBodyRows(content, rules, vertical, xs, ys);
-      if (split) ys = split.ys;
-      const rows = ys.slice(0, -1).map((y, r) =>
-        xs.slice(0, -1).map((x, c) =>
-          r > 0 && split ? split.rows[r][c] : cellTextOf(
-            content.filter((i) => {
-              if (r === 0 && inside(i, {...area, y, height:ys[r+1]-y})) {
-                // Flatten a multi-level heading to one label per leaf column.
-                // The parent label belongs to every child under the missing
-                // separator (e.g. '주차율 평일' / '주차율 주말').
-                const cy = i.y + i.height / 2;
-                const dividers = vertical.filter(v => v.y1 <= cy + 1 && v.y2 >= cy - 1 && xs.some(x=>Math.abs(x-v.x1)<2))
-                  .map(v => v.x1).filter(v => v >= area.x - 2 && v <= area.x + area.width + 2);
-                const cx = i.x + i.width / 2;
-                const left = Math.max(area.x, ...dividers.filter(v => v < cx));
-                const right = Math.min(area.x + area.width, ...dividers.filter(v => v > cx));
-                return (x + xs[c+1]) / 2 > left - 1 && (x + xs[c+1]) / 2 < right + 1;
-              }
-              return inside(i, {
-                x,
-                y,
-                width: xs[c + 1] - x,
-                height: ys[r + 1] - y,
-              });
-            }),
-          ),
-        ),
-      );
+    // A broad inner table can fill most of a prose box's width. When only
+    // the outer verticals are known, its interior rules must meet both actual
+    // sides before they can subdivide the outer frame.
+    const canMeasure = xs.length > 2 || fullYs.slice(1,-1).some(y => {
+      const lines = rules.filter(l => Math.abs(l.y1 - y) < 2 && Math.abs(l.y2 - y) < 2);
+      return lines.some(l => Math.abs(l.x1 - area.x) < 2) &&
+        lines.some(l => Math.abs(l.x2 - area.x - area.width) < 2);
+    });
+    const grid = canMeasure && measuredGrid(content, rules, xs, fullYs);
+    if (grid) {
+      const {rows, ys, spans, owners} = grid;
       // A photograph inside a grid cell is not an empty answer. Preserve an
       // explicit source-image reference, without OCR-inventing its contents or
       // filling genuinely empty cells elsewhere in the same table.
       rows.forEach((row, r) => row.forEach((value, c) => {
-        if (value.trim()) return;
-        const cell = { x: xs[c], y: ys[r], width: xs[c + 1] - xs[c], height: ys[r + 1] - ys[r] };
+        const owner = owners[r][c];
+        if (value.trim() || owner.row !== r || owner.column !== c) return;
+        const cell = { x: grid.xs[c], y: ys[r], width: grid.xs[c + owner.colSpan] - grid.xs[c], height: ys[r + owner.rowSpan] - ys[r] };
         if (imageAreas.some(image => image.width > 5 && image.height > 5 &&
           image.width <= cell.width * 1.08 && image.height <= cell.height * 1.08 &&
           image.x + image.width / 2 >= cell.x && image.x + image.width / 2 <= cell.x + cell.width &&
@@ -467,6 +440,7 @@ export function detectPdfStructures(
           )
         ) {
           rows.forEach((row, r) => row.unshift(r ? markers[r - 1].text : ''));
+          for (const span of spans) span.column++;
           const left = Math.min(...markers.map((m) => m.x)) - 1;
           area.width += area.x - left;
           area.x = left;
@@ -475,6 +449,7 @@ export function detectPdfStructures(
           ...area,
           kind: 'table',
           rows,
+          ...(spans.length && {spans}),
           header: true,
           title: '',
           text: '',

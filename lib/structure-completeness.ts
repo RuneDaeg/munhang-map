@@ -1,3 +1,4 @@
+import { formatTableSpans, tableCellOwners } from './table-spans';
 import {
   questionStructures,
   questionTextFromBlocks,
@@ -121,6 +122,7 @@ export function preserveSourceStructures(candidate: string, original: string) {
   const after = questionStructures(candidate);
   let result = candidate;
   let changed = false;
+  let restoredMerges = false;
   const used = new Set<QuestionBlock>();
   for (const source of before) {
     const sameKind = after.filter(
@@ -160,6 +162,26 @@ export function preserveSourceStructures(candidate: string, original: string) {
             'AI 판독에서 기존 표 셀의 내용 또는 수치가 누락되어 기존 구조를 보존했습니다. 원문과 비교해 주세요.',
         };
       }
+      if (source.kind === 'table' && matched.kind === 'table' && source.spans?.length &&
+        formatTableSpans(source.spans) !== formatTableSpans(matched.spans ?? [])) {
+        const occupied = tableCellOwners(source.rows, source.spans);
+        const cells = matched.rows.map(row => [...row]);
+        for (const [r,row] of occupied.entries()) for (const [c,anchor] of row.entries()) {
+          if (anchor.row === r && anchor.column === c) continue;
+          // Providers may repeat the anchor text across a merge. Only discard
+          // a duplicate inside a rectangle established independently by the source.
+          if (cells[r][c] && compact(cells[r][c]) !== compact(cells[anchor.row][anchor.column])) {
+            return {text:original, warning:'AI 판독의 표 셀 위치가 원문 병합 범위와 달라 기존 구조를 보존했습니다.'};
+          }
+          cells[r][c] = '';
+        }
+        const flat = questionTextFromBlocks([{...matched,text:''}]);
+        const merged = questionTextFromBlocks([{...matched,rows:cells,spans:source.spans,text:''}]);
+        if (!flat || !merged || !result.includes(flat))
+          return {text:original, warning:'원문 표의 병합 범위를 유지하기 위해 기존 구조를 보존했습니다.'};
+        result = result.replace(flat, () => merged);
+        restoredMerges = true;
+      }
       used.add(matched);
       continue;
     }
@@ -177,12 +199,13 @@ export function preserveSourceStructures(candidate: string, original: string) {
           {
             ...body,
             rows: [source.rows[0], ...body.rows],
+            spans: source.spans,
             header: true,
             text: '',
           },
-        ])!;
-        if (result.includes(old)) {
-          result = result.replace(old, fixed);
+        ]);
+        if (fixed && result.includes(old)) {
+          result = result.replace(old, () => fixed);
           used.add(body);
           changed = true;
           continue;
@@ -197,7 +220,7 @@ export function preserveSourceStructures(candidate: string, original: string) {
   }
   return {
     text: result,
-    warning: changed
+    warning: restoredMerges ? 'AI 판독에서 평탄화된 표에 원문의 셀 병합 범위를 복원했습니다.' : changed
       ? '누락된 표 머리글을 기존 원문 구조에서 복원했습니다.'
       : '',
   };
