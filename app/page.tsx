@@ -760,14 +760,14 @@ export default function Home() {
               </div>
 
               <TabsContent value="questions" className="min-w-0 pt-2">
-                <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
-                  <div className="min-w-0">
+                <div className="proof-workspace">
+                  <div className="proof-index min-w-0">
                     <div className="review-list-heading flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-baseline gap-2"><h3 className="text-base font-bold">{warningsOnly ? '확인할 문항' : '문항 목록'}</h3><span className="text-xs tabular-nums text-muted-foreground">{visibleIndices.length}개</span></div>
                       <div className="flex items-center gap-1"><Button onClick={() => openQuestion(visibleIndices[position - 1], true)} disabled={position <= 0} variant="ghost" size="icon-sm" aria-label="이전 문항"><ChevronLeft /></Button><span className="px-1 text-xs tabular-nums">{position + 1} / {visibleIndices.length}</span><Button onClick={() => openQuestion(visibleIndices[position + 1], true)} disabled={position < 0 || position >= visibleIndices.length - 1} variant="ghost" size="icon-sm" aria-label="다음 문항"><ChevronRight /></Button></div>
                     </div>
                     {warningsOnly && checkedQuestions[selected] && !hasWarning(checkedQuestions[selected], warningFilter) && <output className="block px-4 py-2 text-sm text-muted-foreground">현재 문항의 경고가 해소되었습니다. 편집을 마칠 때까지 이 문항을 표시합니다.</output>}
-                    <div className="grid min-w-0 gap-3">
+                    <div className="proof-index-list">
                       {!questionData.length && (
                         <Empty className="min-h-[360px] border-0">
                           <EmptyHeader>
@@ -792,7 +792,7 @@ export default function Home() {
                           </div>
                           {/* The preview is keyboard focusable for horizontal scrolling of wide tables and math. */}
                           {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
-                          <section className="review-question-body min-w-0 overflow-x-auto text-[15px] leading-7 focus-visible:outline-2 focus-visible:outline-ring" data-question-preview aria-label={`${questionLabel(question)} 문항 내용`} tabIndex={0}><Suspense fallback={normalizeQuestionText(question.text)}><MathText text={question.text} compact sourceImages={question.sourceFormat === 'hwpx' ? question.sourceImages ?? [] : undefined} /></Suspense></section>
+                          {!wideReview && <section className="review-question-body min-w-0 overflow-x-auto text-[15px] leading-7 focus-visible:outline-2 focus-visible:outline-ring" data-question-preview aria-label={`${questionLabel(question)} 문항 내용`} tabIndex={0}><Suspense fallback={normalizeQuestionText(question.text)}><MathText text={question.text} compact sourceImages={question.sourceFormat === 'hwpx' ? question.sourceImages ?? [] : undefined} /></Suspense></section>}
                         </article>
                         {!wideReview && inlineOpen && selected === index && inspector}
                         </Fragment>;
@@ -861,6 +861,7 @@ function QuestionInspector({ question, catalog, canEditBoundary, canMerge, recog
   const textRef = useRef<QuestionEditorHandle>(null);
   const [cursor, setCursor] = useState(0);
   const [showAllSubjects, setShowAllSubjects] = useState(false);
+  const [showTypeset, setShowTypeset] = useState(false);
   const contentBlocks = useMemo(() => questionStructures(question.text), [question.text]);
   const boxCount = contentBlocks.filter((block) => block.kind === 'box').length;
   const tableCount = contentBlocks.filter((block) => block.kind === 'table').length;
@@ -878,62 +879,27 @@ function QuestionInspector({ question, catalog, canEditBoundary, canMerge, recog
       setCursor(nextPosition);
     });
   }
-  return (
-    <aside id="question-inspector" tabIndex={-1} className="question-inspector review-inspector min-w-0 scroll-mt-20 overflow-hidden rounded-lg border bg-card focus-visible:outline-2 focus-visible:outline-ring" aria-label={`${questionLabel(question)} 문항 정보`}>
-      <div className="inspector-head shrink-0 border-b border-border bg-secondary px-4 py-3 sm:px-5">
-        <div className="flex min-w-0 items-center justify-between gap-2">
-          <h3 className="min-w-0 break-words text-lg font-bold tracking-tight text-primary">{questionLabel(question)} 문항 정보</h3>
-          <Badge variant="outline" className="shrink-0 border-primary/25 bg-card text-primary">후보 {standardCandidates.length}개</Badge>
-        </div>
-        <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-primary/20 pt-2">
-          <p className="font-mono text-base font-semibold text-primary">{question.standardCode}</p>
-          <p className="text-sm font-medium text-foreground">{question.domain}</p>
-        </div>
-        {(onNextFlagged || onCloseInline) && <div className="mt-3 flex flex-wrap gap-2">
-          {onNextFlagged && <Button variant="outline" size="sm" className="bg-background text-foreground" onClick={onNextFlagged}>다음 확인 문항 <ArrowRight /></Button>}
-          {onCloseInline && <Button variant="outline" size="sm" className="bg-background text-foreground" onClick={onCloseInline}>문항 정보 닫기</Button>}
-        </div>}
+  const hasCaptures = Boolean(question.questionCaptures?.length);
+  const paperTitle = hasCaptures && !showTypeset ? '시험지 원문' : '문항 미리보기 · 수식·표·보기';
+  const readingPane = (
+    <div className="proof-reading-pane">
+      <div className="proof-pane-head">
+        <h4>{paperTitle}</h4>
+        {hasCaptures && <button type="button" className="proof-view-switch" onClick={() => setShowTypeset(value => !value)}>{showTypeset ? '시험지 원문 보기' : '추출문 미리보기'}</button>}
       </div>
-      {/* The scrollable region needs a tab stop for keyboard-only scrolling. */}
-      {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
-      <section className="question-inspector-body p-3 sm:p-4" tabIndex={0} aria-label={`${questionLabel(question)} 문항 상세 내용 · 스크롤 가능`}>
-        <div className="mb-3 flex flex-wrap items-center gap-2"><SourceComparison question={question} /><Button variant="outline" disabled={!canEditCapture} onClick={onEditCapture}>캡처 범위 수정</Button>{question.captureReviewed && <Badge className="bg-emerald-100 text-emerald-800">범위 확인 완료</Badge>}</div>
-        {question.questionCaptures?.map((capture, index) => (
-          <figure key={`${capture.page}-${index}`} className="mb-3 overflow-hidden rounded-md border">
-            <figcaption className="border-b bg-secondary/60 px-3 py-2 text-xs font-semibold text-primary">문항 전체 원문 캡처 · {capture.page}쪽{question.questionCaptures!.length > 1 ? ` · ${index + 1}/${question.questionCaptures!.length}` : ''} · 문서에 첨부됨</figcaption>
-            <img src={capture.image} alt={`${questionLabel(question)} 문항의 발문, 그림자료, 선택지를 포함한 원문 캡처 ${index + 1}`} className="h-auto w-full bg-white object-contain" />
-          </figure>
-        ))}
-        <div className="mb-4 rounded-xl border p-3">
-          {question.sourceItemId && <p className="mb-2 text-xs text-muted-foreground">원본 문항 코드: {question.sourceItemId} · {question.sectionLabel}</p>}
-          <label htmlFor="question-answer" className="block text-sm font-semibold">정답 · 본문과 별도 저장</label>
-          <input id="question-answer" maxLength={500} value={question.answer ?? ''} onChange={event => onAnswerChange(event.target.value)} placeholder="예: ③, 24, 1/2" className="mt-2 w-full rounded border bg-background px-3 py-2 text-sm" />
-          <p className="mt-1 break-words text-xs text-muted-foreground">{question.answerSource ? `출처: ${question.answerSource}` : '정답 파일을 연결하거나 직접 입력하세요.'} 문서에는 정답 포함을 선택할 때만 들어갑니다.</p>
+      {hasCaptures && !showTypeset ? (
+        <div className="proof-captures">
+          {question.questionCaptures?.map((capture, index) => (
+            <figure key={`${capture.page}-${index}`} className="mb-3 overflow-hidden rounded-md border">
+              <figcaption className="border-b bg-secondary/60 px-3 py-2 text-xs font-semibold text-primary">문항 전체 원문 캡처 · {capture.page}쪽{question.questionCaptures!.length > 1 ? ` · ${index + 1}/${question.questionCaptures!.length}` : ''} · 문서에 첨부됨</figcaption>
+              <img src={capture.image} alt={`${questionLabel(question)} 문항의 발문, 그림자료, 선택지를 포함한 원문 캡처 ${index + 1}`} className="h-auto w-full bg-white object-contain" />
+            </figure>
+          ))}
         </div>
-        {(question.explanation || question.explanationImages?.length) && <details className="mb-4 rounded-xl border p-3">
-          <summary className="cursor-pointer text-sm font-semibold">원문 해설 보기 · 검토 JSON·문제함에만 보존</summary>
-          <Suspense fallback={<p>해설을 불러오는 중…</p>}><MathText text={question.explanation ?? ''} sourceImages={question.sourceFormat === 'hwpx' ? question.explanationImages ?? [] : undefined} /></Suspense>
-        </details>}
-        {question.examSubject && <p className="mb-3 rounded-lg bg-primary/5 px-3 py-2 text-sm text-primary">{question.sourceFormat === 'hwpx' ? 'HWPX 문서 정보' : `${question.examSubject.page}쪽 머리말`}에서 ‘{question.examSubject.label}’ 감지 · {question.selectedSubjectKey ? '직접 선택한 교과를 우선 반영' : '관련 교과 안에서 성취기준 추천'}</p>}
-        {question.captureWarning && <output className="mb-3 block rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{question.captureWarning}</output>}
-        {question.analysisWarning && <output className="mb-3 block rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{question.analysisWarning}</output>}
-        {question.mappingReason && <p className="mb-3 rounded-lg bg-primary/5 px-3 py-2 text-sm">{question.mappingArea && <strong>{question.mappingArea} · </strong>}{question.mappingReason}</p>}
-        {!!question.validationFlags?.length && <details className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900"><summary className="cursor-pointer font-medium">자동 검토 항목 {question.validationFlags.length}건</summary>{(Object.keys(warningLabels) as ReviewWarningKind[]).map(kind => {
-          const flags = question.validationFlags!.filter(flag => warningKind(flag) === kind);
-          if (!flags.length) return null;
-          return <div className="mt-3" key={kind}>
-            <strong>{warningLabels[kind]}</strong>
-            <ul className="my-1 list-disc space-y-1 pl-5">{flags.map(flag => <li key={flag.code}>{flag.message}</li>)}</ul>
-            {kind === 'mapping' && <Button variant="outline" size="sm" onClick={() => document.getElementById('question-standard')?.focus()}>성취기준 후보 확인</Button>}
-            {kind === 'capture' && <Button variant="outline" size="sm" disabled={!canEditCapture} onClick={onEditCapture}>원문 캡처 범위 확인</Button>}
-            {kind === 'recognition' && <Button variant="outline" size="sm" onClick={() => textRef.current?.focus()}>추출 본문 확인</Button>}
-          </div>;
-        })}</details>}
-        {glyphWarning(question.text) && <output className="mb-3 block rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{glyphWarning(question.text)}</output>}
-        <div className="mb-4 min-w-0 overflow-x-auto rounded-md border bg-white p-3">
+      ) : (
+        <div className="proof-typeset">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm font-semibold text-muted-foreground">문항 미리보기 · 수식·표·보기</p>
-            <Badge variant="secondary">{boxCount || tableCount ? `상자 ${boxCount}개 · 표 ${tableCount}개` : '상자·표 구조 없음'}</Badge>
+            {(boxCount > 0 || tableCount > 0) && <Badge variant="secondary">{`상자 ${boxCount}개 · 표 ${tableCount}개`}</Badge>}
           </div>
           {contentBlocks.some((block) => block.kind === 'box' && block.inferred) && <p className="mb-2 text-xs text-muted-foreground">보기 제목과 항목·선택지 구분을 바탕으로 상자를 묶었습니다. 원문과 비교해 주세요.</p>}
           <Suspense fallback={<p className="text-sm text-muted-foreground">문항 미리보기를 불러오는 중…</p>}><MathText text={question.text} sourceImages={question.sourceFormat === 'hwpx' ? question.sourceImages ?? [] : undefined} /></Suspense>
@@ -942,62 +908,123 @@ function QuestionInspector({ question, catalog, canEditBoundary, canMerge, recog
             {question.visualChoices.map((choice,index)=><figure key={`${choice.page}-${choice.label}-${index}`} className="border bg-white p-2"><figcaption className="text-sm text-muted-foreground">{choice.label} 원본 선택지 · 문서에 첨부됨</figcaption><img src={choice.image} alt={`${choice.label} 선택지의 칸 배치와 숫자·수식을 보존한 원본`} className="h-auto max-w-full" /></figure>)}
           </div>:null}
         </div>
-        <p className="mb-2 text-sm font-semibold text-muted-foreground">텍스트 편집 · 상자·표·그림 표식은 위 미리보기에 적용됩니다</p>
-        {question.sourceFormat === 'hwpx' && <p className="mb-2 text-xs leading-5 text-muted-foreground">[삽입 그림: ID] 표식을 옮기면 화면과 DOCX·HWPX에서도 그 위치에 그림이 들어갑니다. ID는 바꾸지 마세요.</p>}
-        <QuestionTextEditor ref={textRef} value={question.text} onChange={onTextChange} onCursor={setCursor} />
-        <div className="mt-3 flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 text-xs font-semibold text-muted-foreground">LaTeX 삽입</span>
-          <Button variant="outline" size="sm" onClick={() => insertLatex('$\\frac{a}{b}$')}>분수</Button>
-          <Button variant="outline" size="sm" onClick={() => insertLatex('$x^{2}$')}>제곱</Button>
-          <Button variant="outline" size="sm" onClick={() => insertLatex('$\\sqrt{x}$')}>루트</Button>
-          <Button variant="outline" size="sm" onClick={() => insertLatex('$60\\,\\mathrm{km/h}$')}>단위</Button>
-          <Button variant="outline" size="sm" disabled={recognizing || normalizeQuestionText(question.text) === question.text} onClick={() => onTextChange(normalizeQuestionText(question.text))}>텍스트 표기 정리</Button>
+      )}
+      {!question.questionCaptures?.length && question.figureImage && (
+        <figure className="mt-4 overflow-hidden rounded-xl border">
+          <figcaption className="bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">자동 감지한 문항 그림자료 · 문서에 첨부됨</figcaption>
+          <img src={question.figureImage} alt={`${questionLabel(question)} 문항의 자동 감지 그림자료`} className="h-auto w-full bg-white object-contain" />
+        </figure>
+      )}
+      {question.sourcePageImage && (
+        <details className="mt-3 overflow-hidden rounded-xl border">
+          <summary className="cursor-pointer bg-muted/50 px-3 py-2 text-xs font-semibold text-muted-foreground">원문 페이지 펼쳐서 인식 결과 확인</summary>
+          <img src={question.sourcePageImage} alt={`${questionLabel(question)} 문항이 포함된 PDF 원문 페이지`} className="h-auto w-full bg-white object-contain" />
+        </details>
+      )}
+    </div>
+  );
+  return (
+    <aside id="question-inspector" tabIndex={-1} className="question-inspector review-inspector min-w-0 scroll-mt-20 overflow-hidden rounded-lg border bg-card focus-visible:outline-2 focus-visible:outline-ring" aria-label={`${questionLabel(question)} 문항 정보`}>
+      <div className="inspector-head">
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <h3 className="min-w-0 break-words text-lg font-bold tracking-tight text-primary">{questionLabel(question)} 문항 정보</h3>
+          <Badge variant="outline" className="shrink-0 border-primary/25 bg-card text-primary">후보 {standardCandidates.length}개</Badge>
         </div>
-        <p className="mt-2 text-xs leading-5 text-muted-foreground">일반 문장은 평문으로, 실제 수식만 $…$로 입력하세요. ‘텍스트 표기 정리’는 불필요한 text 표기와 깨진 탭을 정리하며 API를 사용하지 않습니다.</p>
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          <Button variant="outline" size="sm" onClick={() => insertLatex('\n:::box 자료\n자료 내용을 입력하세요.\n:::\n')}>자료 상자 삽입</Button>
-          <Button variant="outline" size="sm" onClick={() => insertLatex('\n:::box <보기>\nㄱ. 보기 내용\nㄴ. 보기 내용\n:::\n')}>보기 상자 삽입</Button>
-          <Button variant="outline" size="sm" onClick={() => insertLatex('\n:::table\n| 구분 | 값 |\n| --- | --- |\n| A | 10 |\n| B | 20 |\n:::\n')}>자료표 삽입</Button>
+        <div className="proof-mapping-summary">
+          <p className="font-mono text-base font-semibold text-primary">{question.standardCode}</p>
+          <p className="text-sm font-medium text-foreground">{question.domain}</p>
         </div>
-        <p className="mt-2 text-xs leading-5 text-muted-foreground">로컬 추출이나 API 판독의 구조 정보로 자료 상자·보기를 한 칸 표로, 행·열 자료를 여러 칸 표로 만듭니다. 표식이 없어도 명확한 보기 목록은 자동으로 묶습니다. 위 미리보기에서 원문과 비교하세요. 편집칸의 :::는 상자 경계, |는 셀 구분이며 문서에는 실제 표로 저장됩니다.</p>
-        <Button variant="outline" className="mt-3 w-full" disabled={!canRecognize} onClick={onRecognize}>
-          {recognizing ? <LoaderCircle className="animate-spin" /> : <Sparkles />} {recognizing ? '이 문항 API 판독 중…' : '이 문항만 API로 판독'}
-        </Button>
-        <p className="mt-2 text-xs leading-5 text-muted-foreground">API 판독은 선택 사항입니다. 실행 전 문항 캡처·추출문 전송과 비용 가능성을 확인합니다. 문항 캡처가 없으면 먼저 캡처 범위를 지정하세요.</p>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" disabled={!canEditBoundary || question.sourceFormat === 'hwpx' || cursor < 8 || cursor > question.text.length - 8} onClick={() => onSplit(cursor)}>커서에서 문항 나누기</Button>
-          <Button variant="outline" size="sm" disabled={!canEditBoundary || question.sourceFormat === 'hwpx' || !canMerge} onClick={onMerge}>이전 문항과 합치기</Button>
-        </div>
-        <p className="mt-2 text-xs leading-5 text-muted-foreground">{question.sourceFormat === 'hwpx' ? 'HWPX는 정답·해설·그림의 문항별 연결을 보존하기 위해 여기서 분리·병합하지 않습니다. 경계가 틀리면 한글 원본을 수정해 다시 가져오세요.' : '경계가 틀리면 새 문항이 시작되는 위치에 커서를 놓고 나누세요.'}</p>
-        {!question.questionCaptures?.length && question.figureImage && (
-          <figure className="mt-4 overflow-hidden rounded-xl border">
-            <figcaption className="bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">자동 감지한 문항 그림자료 · 문서에 첨부됨</figcaption>
-            <img src={question.figureImage} alt={`${questionLabel(question)} 문항의 자동 감지 그림자료`} className="h-auto w-full bg-white object-contain" />
-          </figure>
-        )}
-        {question.sourcePageImage && (
-          <details className="mt-3 overflow-hidden rounded-xl border">
-            <summary className="cursor-pointer bg-muted/50 px-3 py-2 text-xs font-semibold text-muted-foreground">원문 페이지 펼쳐서 인식 결과 확인</summary>
-            <img src={question.sourcePageImage} alt={`${questionLabel(question)} 문항이 포함된 PDF 원문 페이지`} className="h-auto w-full bg-white object-contain" />
+        <div className="proof-capture-actions"><SourceComparison question={question} /><Button variant="outline" disabled={!canEditCapture} onClick={onEditCapture}>캡처 범위 수정</Button>{question.captureReviewed && <Badge className="bg-emerald-100 text-emerald-800">범위 확인 완료</Badge>}</div>
+        {(onNextFlagged || onCloseInline) && <div className="proof-nav-actions">
+          {onNextFlagged && <Button variant="outline" size="sm" className="bg-background text-foreground" onClick={onNextFlagged}>다음 확인 문항 <ArrowRight /></Button>}
+          {onCloseInline && <Button variant="outline" size="sm" className="bg-background text-foreground" onClick={onCloseInline}>문항 정보 닫기</Button>}
+        </div>}
+      </div>
+      <div className="proof-folios">
+        {onCloseInline ? (
+          <details className="proof-mobile-source">
+            <summary>{hasCaptures ? '시험지 원문·미리보기 펼치기' : '문항 미리보기 펼치기'}</summary>
+            {readingPane}
           </details>
+        ) : (
+          // The original and editor scroll independently on wide screens.
+          // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+          <section className="proof-paper-scroll" aria-label={paperTitle} tabIndex={0}>{readingPane}</section>
         )}
-        <div className="my-5 h-px bg-border" />
-        <div>
-          <label htmlFor="question-subject" className="text-xs font-semibold text-muted-foreground">이 문항의 교과 후보</label>
-          <NativeSelect id="question-subject" value={selectedSubject} onChange={(event) => { onSubjectChange(event.target.value); setShowAllSubjects(false); }} className="mt-2 w-full">
-            {showAllSubjects ? allSubjects.map(([key, label]) => <NativeSelectOption key={key} value={key}>{label}</NativeSelectOption>) : subjectCandidates.map((candidate) => <NativeSelectOption key={candidate.key} value={candidate.key}>{candidate.label}</NativeSelectOption>)}
-          </NativeSelect>
-          <Button variant="ghost" size="sm" className="mt-1" onClick={() => setShowAllSubjects((value) => !value)}>{showAllSubjects ? '추천 교과만 보기' : '다른 교과 직접 선택'}</Button>
-        </div>
-        <div className="mt-5">
-          <label htmlFor="question-standard" className="text-xs font-semibold text-muted-foreground">성취기준 후보</label>
-          <NativeSelect id="question-standard" value={question.standardCode} onChange={(event) => onStandardChange(event.target.value)} className="mt-2 w-full">
-            {standardCandidates.map((candidate) => <NativeSelectOption key={candidate.code} value={candidate.code}>{candidate.code}</NativeSelectOption>)}
-          </NativeSelect>
-        </div>
-        <p className="mt-4 rounded-xl border border-primary/10 bg-primary/5 p-4 text-sm leading-6 text-foreground/80">{question.standard}</p>
-        <Button variant="outline" className="mt-3 w-full" onClick={onRefresh}>수정한 문장으로 후보 다시 찾기 <ScanSearch /></Button>
-      </section>
+        {/* The scrollable region needs a tab stop for keyboard-only scrolling. */}
+        {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
+        <section className="question-inspector-body p-3 sm:p-4" tabIndex={0} aria-label={`${questionLabel(question)} 문항 상세 내용 · 스크롤 가능`}>
+          <div className="proof-pane-head"><h4>문항 편집</h4><span>{questionLabel(question)}</span></div>
+          {question.sourceFormat === 'hwpx' && <p className="mb-2 text-xs leading-5 text-muted-foreground">[삽입 그림: ID] 표식을 옮기면 화면과 DOCX·HWPX에서도 그 위치에 그림이 들어갑니다. ID는 바꾸지 마세요.</p>}
+          <QuestionTextEditor ref={textRef} value={question.text} onChange={onTextChange} onCursor={setCursor} />
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-xs font-semibold text-muted-foreground">LaTeX 삽입</span>
+            <Button variant="outline" size="sm" onClick={() => insertLatex('$\\frac{a}{b}$')}>분수</Button>
+            <Button variant="outline" size="sm" onClick={() => insertLatex('$x^{2}$')}>제곱</Button>
+            <Button variant="outline" size="sm" onClick={() => insertLatex('$\\sqrt{x}$')}>루트</Button>
+            <Button variant="outline" size="sm" onClick={() => insertLatex('$60\\,\\mathrm{km/h}$')}>단위</Button>
+            <Button variant="outline" size="sm" disabled={recognizing || normalizeQuestionText(question.text) === question.text} onClick={() => onTextChange(normalizeQuestionText(question.text))}>텍스트 표기 정리</Button>
+          </div>
+          <p className="mt-2 text-xs leading-5 text-muted-foreground">일반 문장은 평문으로, 실제 수식만 $…$로 입력하세요. ‘텍스트 표기 정리’는 불필요한 text 표기와 깨진 탭을 정리하며 API를 사용하지 않습니다.</p>
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            <Button variant="outline" size="sm" onClick={() => insertLatex('\n:::box 자료\n자료 내용을 입력하세요.\n:::\n')}>자료 상자 삽입</Button>
+            <Button variant="outline" size="sm" onClick={() => insertLatex('\n:::box <보기>\nㄱ. 보기 내용\nㄴ. 보기 내용\n:::\n')}>보기 상자 삽입</Button>
+            <Button variant="outline" size="sm" onClick={() => insertLatex('\n:::table\n| 구분 | 값 |\n| --- | --- |\n| A | 10 |\n| B | 20 |\n:::\n')}>자료표 삽입</Button>
+          </div>
+          <p className="mt-2 text-xs leading-5 text-muted-foreground">로컬 추출이나 API 판독의 구조 정보로 자료 상자·보기를 한 칸 표로, 행·열 자료를 여러 칸 표로 만듭니다. 표식이 없어도 명확한 보기 목록은 자동으로 묶습니다. 위 미리보기에서 원문과 비교하세요. 편집칸의 :::는 상자 경계, |는 셀 구분이며 문서에는 실제 표로 저장됩니다.</p>
+          <Button variant="outline" className="mt-3 w-full" disabled={!canRecognize} onClick={onRecognize}>
+            {recognizing ? <LoaderCircle className="animate-spin" /> : <Sparkles />} {recognizing ? '이 문항 API 판독 중…' : '이 문항만 API로 판독'}
+          </Button>
+          <p className="mt-2 text-xs leading-5 text-muted-foreground">API 판독은 선택 사항입니다. 실행 전 문항 캡처·추출문 전송과 비용 가능성을 확인합니다. 문항 캡처가 없으면 먼저 캡처 범위를 지정하세요.</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" disabled={!canEditBoundary || question.sourceFormat === 'hwpx' || cursor < 8 || cursor > question.text.length - 8} onClick={() => onSplit(cursor)}>커서에서 문항 나누기</Button>
+            <Button variant="outline" size="sm" disabled={!canEditBoundary || question.sourceFormat === 'hwpx' || !canMerge} onClick={onMerge}>이전 문항과 합치기</Button>
+          </div>
+          <p className="mt-2 text-xs leading-5 text-muted-foreground">{question.sourceFormat === 'hwpx' ? 'HWPX는 정답·해설·그림의 문항별 연결을 보존하기 위해 여기서 분리·병합하지 않습니다. 경계가 틀리면 한글 원본을 수정해 다시 가져오세요.' : '경계가 틀리면 새 문항이 시작되는 위치에 커서를 놓고 나누세요.'}</p>
+          <div className="mb-4 rounded-xl border p-3">
+            {question.sourceItemId && <p className="mb-2 text-xs text-muted-foreground">원본 문항 코드: {question.sourceItemId} · {question.sectionLabel}</p>}
+            <label htmlFor="question-answer" className="block text-sm font-semibold">정답 · 본문과 별도 저장</label>
+            <input id="question-answer" maxLength={500} value={question.answer ?? ''} onChange={event => onAnswerChange(event.target.value)} placeholder="예: ③, 24, 1/2" className="mt-2 w-full rounded border bg-background px-3 py-2 text-sm" />
+            <p className="mt-1 break-words text-xs text-muted-foreground">{question.answerSource ? `출처: ${question.answerSource}` : '정답 파일을 연결하거나 직접 입력하세요.'} 문서에는 정답 포함을 선택할 때만 들어갑니다.</p>
+          </div>
+          {(question.explanation || question.explanationImages?.length) && <details className="mb-4 rounded-xl border p-3">
+            <summary className="cursor-pointer text-sm font-semibold">원문 해설 보기 · 검토 JSON·문제함에만 보존</summary>
+            <Suspense fallback={<p>해설을 불러오는 중…</p>}><MathText text={question.explanation ?? ''} sourceImages={question.sourceFormat === 'hwpx' ? question.explanationImages ?? [] : undefined} /></Suspense>
+          </details>}
+          {question.examSubject && <p className="mb-3 rounded-lg bg-primary/5 px-3 py-2 text-sm text-primary">{question.sourceFormat === 'hwpx' ? 'HWPX 문서 정보' : `${question.examSubject.page}쪽 머리말`}에서 ‘{question.examSubject.label}’ 감지 · {question.selectedSubjectKey ? '직접 선택한 교과를 우선 반영' : '관련 교과 안에서 성취기준 추천'}</p>}
+          {question.captureWarning && <output className="mb-3 block rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{question.captureWarning}</output>}
+          {question.analysisWarning && <output className="mb-3 block rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{question.analysisWarning}</output>}
+          {question.mappingReason && <p className="mb-3 rounded-lg bg-primary/5 px-3 py-2 text-sm">{question.mappingArea && <strong>{question.mappingArea} · </strong>}{question.mappingReason}</p>}
+          {!!question.validationFlags?.length && <details className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900"><summary className="cursor-pointer font-medium">자동 검토 항목 {question.validationFlags.length}건</summary>{(Object.keys(warningLabels) as ReviewWarningKind[]).map(kind => {
+            const flags = question.validationFlags!.filter(flag => warningKind(flag) === kind);
+            if (!flags.length) return null;
+            return <div className="mt-3" key={kind}>
+              <strong>{warningLabels[kind]}</strong>
+              <ul className="my-1 list-disc space-y-1 pl-5">{flags.map(flag => <li key={flag.code}>{flag.message}</li>)}</ul>
+              {kind === 'mapping' && <Button variant="outline" size="sm" onClick={() => document.getElementById('question-standard')?.focus()}>성취기준 후보 확인</Button>}
+              {kind === 'capture' && <Button variant="outline" size="sm" disabled={!canEditCapture} onClick={onEditCapture}>원문 캡처 범위 확인</Button>}
+              {kind === 'recognition' && <Button variant="outline" size="sm" onClick={() => textRef.current?.focus()}>추출 본문 확인</Button>}
+            </div>;
+          })}</details>}
+          {glyphWarning(question.text) && <output className="mb-3 block rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{glyphWarning(question.text)}</output>}
+          <div className="my-5 h-px bg-border" />
+          <div>
+            <label htmlFor="question-subject" className="text-xs font-semibold text-muted-foreground">이 문항의 교과 후보</label>
+            <NativeSelect id="question-subject" value={selectedSubject} onChange={(event) => { onSubjectChange(event.target.value); setShowAllSubjects(false); }} className="mt-2 w-full">
+              {showAllSubjects ? allSubjects.map(([key, label]) => <NativeSelectOption key={key} value={key}>{label}</NativeSelectOption>) : subjectCandidates.map((candidate) => <NativeSelectOption key={candidate.key} value={candidate.key}>{candidate.label}</NativeSelectOption>)}
+            </NativeSelect>
+            <Button variant="ghost" size="sm" className="mt-1" onClick={() => setShowAllSubjects((value) => !value)}>{showAllSubjects ? '추천 교과만 보기' : '다른 교과 직접 선택'}</Button>
+          </div>
+          <div className="mt-5">
+            <label htmlFor="question-standard" className="text-xs font-semibold text-muted-foreground">성취기준 후보</label>
+            <NativeSelect id="question-standard" value={question.standardCode} onChange={(event) => onStandardChange(event.target.value)} className="mt-2 w-full">
+              {standardCandidates.map((candidate) => <NativeSelectOption key={candidate.code} value={candidate.code}>{candidate.code}</NativeSelectOption>)}
+            </NativeSelect>
+          </div>
+          <p className="mt-4 rounded-xl border border-primary/10 bg-primary/5 p-4 text-sm leading-6 text-foreground/80">{question.standard}</p>
+          <Button variant="outline" className="mt-3 w-full" onClick={onRefresh}>수정한 문장으로 후보 다시 찾기 <ScanSearch /></Button>
+        </section>
+      </div>
     </aside>
   );
 }

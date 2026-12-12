@@ -126,6 +126,14 @@ async function main() {
     await button('2번 문항 정보 보기').click();
     const edited = original.questions[1].text + '\n교사 검토 완료';
     await editor.fill(edited);
+    const typeset = inspector.locator('.proof-reading-pane');
+    await expect(typeset.getByRole('table').first()).toBeVisible();
+    await expect(typeset).toContainText('교사 검토 완료');
+    const [indexBox, sourceBox, editBox] = await Promise.all([
+      p.locator('.proof-index').boundingBox(), typeset.boundingBox(), editor.boundingBox(),
+    ]);
+    assert(indexBox.x + indexBox.width <= sourceBox.x && sourceBox.x + sourceBox.width <= editBox.x,
+      'Wide review arranges question index, typeset content and editable text side by side');
     await p.locator('#question-answer').fill('④');
     const popupEvent = context.waitForEvent('page');
     await button('API 연결 설정').click();
@@ -197,6 +205,11 @@ async function main() {
     await p.setViewportSize({width:1440,height:800});
     console.log('PASS standard grouping, keyboard navigation on mobile');
     await button('1번 문항 정보 보기').click();
+    await expect(inspector.getByRole('heading', {name:'시험지 원문', exact:true})).toBeVisible();
+    await button('추출문 미리보기').click();
+    await expect(inspector.locator('.proof-reading-pane')).toContainText('앞 문장의 개념');
+    await button('시험지 원문 보기').click();
+    await expect(inspector.locator('.proof-captures img').first()).toBeVisible();
     const compare = button('원문 대조');
     await compare.click();
     const comparison = p.getByRole('dialog', {name:'1번 원문 대조'});

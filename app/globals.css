@@ -25,6 +25,7 @@
   --color-ring: var(--ring);
   --color-selected: var(--selected);
   --font-sans: var(--font-sans-stack);
+  --font-serif: var(--font-serif-stack);
   --font-mono: var(--font-mono-stack);
   --radius-sm: calc(var(--radius) * .6);
   --radius-md: calc(var(--radius) * .8);
@@ -35,27 +36,32 @@
 
 :root {
   --font-sans-stack: Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+  --font-serif-stack: AppleMyungjo, "Nanum Myeongjo", Batang, "바탕", "Noto Serif CJK KR", Georgia, serif;
   --font-mono-stack: "SFMono-Regular", Consolas, monospace;
-  --background: #f5f4ed;
-  --foreground: #202d26;
-  --card: #fffefa;
+  --proof-ink: #1b1917;
+  --proof-accent: #b8331e;
+  --proof-mark: #f8dfd6;
+  --proof-rule: #d6cec1;
+  --background: #f4f1ea;
+  --foreground: var(--proof-ink);
+  --card: #fbf9f4;
   --card-foreground: var(--foreground);
-  --popover: #fffefa;
+  --popover: var(--card);
   --popover-foreground: var(--foreground);
-  --primary: #235442;
-  --primary-foreground: #fffefa;
-  --secondary: #e7eee6;
-  --secondary-foreground: #244537;
-  --muted: #f0f0e8;
-  --muted-foreground: #58655b;
-  --accent: #f2ded1;
-  --accent-foreground: #78391f;
-  --destructive: #a82d26;
-  --border: #d5d9ce;
-  --input: #96a397;
-  --ring: #446850;
-  --selected: #edf4ea;
-  --radius: .5rem;
+  --primary: var(--proof-ink);
+  --primary-foreground: var(--card);
+  --secondary: #eee9de;
+  --secondary-foreground: var(--proof-ink);
+  --muted: #f0ebe1;
+  --muted-foreground: #665f57;
+  --accent: var(--proof-mark);
+  --accent-foreground: #852a1c;
+  --destructive: #a02c20;
+  --border: var(--proof-rule);
+  --input: #8c8375;
+  --ring: var(--proof-accent);
+  --selected: var(--secondary);
+  --radius: .2rem;
 }
 
 @layer base {
@@ -87,4 +93,4 @@
   }
 }
 
-::selection { background: #cfdfcb; color: #162d24; }
+::selection { background: var(--proof-mark); color: var(--proof-ink); }

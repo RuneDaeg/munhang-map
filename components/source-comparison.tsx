@@ -19,9 +19,9 @@ export function SourceComparison({ question }: { question: AnalyzedQuestion }) {
   return (
     <Dialog>
       <DialogTrigger render={<Button variant="default" />}><Columns2 />원문 대조</DialogTrigger>
-      <DialogContent showCloseButton={false} className="flex h-[min(94dvh,60rem)] max-w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden rounded-lg border border-border bg-card p-0 sm:max-w-[min(95vw,80rem)]">
-        <header className="flex items-center justify-between gap-3 border-b-[3px] border-primary bg-secondary px-4 py-3 text-primary sm:px-5">
-          <DialogTitle>{questionLabel(question)} 원문 대조</DialogTitle>
+      <DialogContent showCloseButton={false} className="flex h-[min(94dvh,60rem)] max-w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden rounded-none border border-border bg-card p-0 sm:max-w-[min(95vw,80rem)]">
+        <header className="flex items-center justify-between gap-3 border-b border-primary bg-card px-4 py-3 text-primary sm:px-5">
+          <DialogTitle className="proof-compare-title">{questionLabel(question)} 원문 대조</DialogTitle>
           <DialogClose render={<Button variant="outline" size="sm" />}><X />닫기</DialogClose>
         </header>
         <DialogDescription className="sr-only">원문 캡처와 현재 추출 내용을 비교합니다. 원문을 확대해 표와 수식을 확인할 수 있습니다.</DialogDescription>
@@ -46,7 +46,7 @@ export function SourceComparison({ question }: { question: AnalyzedQuestion }) {
             {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
             <section tabIndex={0} aria-label="원문 캡처 스크롤" className="min-h-0 flex-1 overflow-auto overscroll-contain p-3 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring">
               {captures.map((capture, i) => (
-                <figure key={i} className="mb-3 border bg-white shadow-sm last:mb-0" style={{ width: zoom + '%' }}>
+                <figure key={i} className="mb-3 border bg-white last:mb-0" style={{ width: zoom + '%' }}>
                   <figcaption className="border-b px-3 py-1 text-xs font-medium tabular-nums text-muted-foreground">{capture.page}쪽{captures.length > 1 && ` · ${i + 1}/${captures.length}`}</figcaption>
                   {/* The local crop retains the original exam resolution when enlarged. */}
                   {/* oxlint-disable-next-line next/no-img-element */}
@@ -55,11 +55,11 @@ export function SourceComparison({ question }: { question: AnalyzedQuestion }) {
               ))}
             </section>
           </section>
-          <section id={id + '-text'} aria-label="추출 내용" className={`min-h-0 min-w-0 flex-col bg-white md:flex ${panel === 'text' ? 'flex' : 'hidden'}`}>
-            <h3 className="flex min-h-12 items-center border-b bg-card px-4 py-2 font-semibold">추출 내용</h3>
+          <section id={id + '-text'} aria-label="추출 내용" className={`min-h-0 min-w-0 flex-col bg-card md:flex ${panel === 'text' ? 'flex' : 'hidden'}`}>
+            <h3 className="proof-compare-editor flex min-h-12 items-center border-b bg-card px-4 py-2 font-semibold">추출 내용</h3>
             {/* Scrollable content must accept keyboard focus for arrow-key navigation. */}
             {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
-            <section tabIndex={0} aria-label="추출 내용 스크롤" className="min-h-0 flex-1 overflow-auto overscroll-contain p-4 text-[15px] sm:p-6 leading-7 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring">
+            <section tabIndex={0} aria-label="추출 내용 스크롤" className="proof-compare-text min-h-0 flex-1 overflow-auto overscroll-contain p-4 text-[15px] sm:p-6 leading-7 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring">
               <Suspense fallback={question.text}><MathText text={question.text} sourceImages={question.sourceFormat === 'hwpx' ? question.sourceImages ?? [] : undefined} /></Suspense>
               {question.visualChoices?.map((choice, i) => (
                 <figure key={i} className="mt-3 border p-2">

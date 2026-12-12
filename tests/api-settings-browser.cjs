@@ -63,6 +63,13 @@ async function main() {
         result.externalRequests.push(url.origin);
         return route.abort();
       }
+      if (url.pathname === '/api/version-check' && request.method() === 'POST') {
+        const { version } = require('../package.json');
+        return route.fulfill({ json: {
+          version, releaseUrl: `https://github.com/RuneDaeg/munhang-map/releases/tag/v${version}`,
+          downloadUrl: null, checkedAt: new Date().toISOString(),
+        } });
+      }
       if (url.pathname === '/api/settings') {
         if (request.method() === 'GET') {
           result.settingsReads += 1;
