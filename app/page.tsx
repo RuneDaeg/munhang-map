@@ -3,7 +3,8 @@
 
 import './workspace-shell.css';
 import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { splitPdfQuestion } from '@/lib/pdf-question-edit';
+import { mergePdfQuestionContent, splitPdfQuestion } from '@/lib/pdf-question-edit';
+import { hasLegacyFigure, relinkPdfFigures } from '@/lib/pdf-figure-relink';
 import { RecognitionPicker } from '@/components/recognition-picker';
 import { hasWarning, recognitionLabels, recognitionSelection, warningKind, warningLabels, type ReviewWarningKind } from '@/lib/review-actions';
 import { validateExamQuestions } from '@/lib/question-validation';
@@ -47,6 +48,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import QuestionTextEditor, { type QuestionEditorHandle } from '@/components/question-text-editor';
 import {
   classifyQuestion,
+  chooseQuestionStandard,
   loadAchievementStandards,
   type AnalyzedQuestion,
   type StandardRecord,
@@ -70,6 +72,7 @@ import { ExportDialog } from '@/components/export-dialog';
 import { QuestionBank } from '@/components/question-bank';
 import { VersionCheck } from '@/components/version-check';
 import { SupportReport } from '@/components/support-report';
+import { QuestionAnswerField } from '@/components/question-answer-field';
 import { AnswerImportDialog, type AnswerUpdate } from '@/components/answer-import-dialog';
 import { saveToQuestionBank } from '@/lib/question-bank';
 import { version } from '@/package.json';
@@ -80,7 +83,7 @@ const sampleQuestions: AnalyzedQuestion[] = [
   {
     number: 1,
     type: '객관식 · 3점',
-    text: '그림은 수평면에서 일정한 속력으로 직선 운동하는 물체의 위치를 시간에 따라 나타낸 것이다. 이 물체의 운동에 대한 설명으로 옳은 것만을 <보기>에서 고른 것은?',
+    text: '수레가 직선 선로에서 일정한 속력으로 3초 동안 6 m를 이동했다. 수레의 운동에 대한 설명으로 옳은 것은?\n① 수레의 속력은 1초마다 증가한다.\n② 수레의 속력은 2 m/s이다.\n③ 3초일 때 이동 거리는 8 m이다.\n④ 수레의 운동 방향은 매초 바뀐다.\n⑤ 이동 거리와 시간의 그래프는 곡선이다.',
     standardCode: '[12물리01-02]',
     standard: '뉴턴 운동 법칙으로 등가속도 운동을 설명하고, 교통안전 사고 예방에 적용할 수 있다.',
     confidence: 96,
@@ -89,7 +92,7 @@ const sampleQuestions: AnalyzedQuestion[] = [
   {
     number: 2,
     type: '객관식 · 3점',
-    text: '질량이 같은 두 물체 A, B가 각각 다른 높이에서 자유 낙하한다. 두 물체가 지면에 도달하기 직전의 운동량을 비교한 것으로 옳은 것은?',
+    text: '질량이 같은 두 물체 A, B를 지면에서 각각 4 m, 1 m 높이에 정지시켰다가 놓았다. 공기 저항을 무시할 때, 지면에 닿기 직전 A의 운동량의 크기는 B의 몇 배인가?\n① 1/4배\n② 1/2배\n③ 1배\n④ 2배\n⑤ 4배',
     standardCode: '[12물리01-03]',
     standard: '작용과 반작용 관계와 운동량 보존 법칙을 알고, 스포츠, 교통수단, 발사체 등에 적용할 수 있다.',
     confidence: 91,
@@ -98,7 +101,7 @@ const sampleQuestions: AnalyzedQuestion[] = [
   {
     number: 3,
     type: '객관식 · 2점',
-    text: '전자기파 A, B의 진동수와 파장에 대한 설명으로 옳은 것을 고르시오.',
+    text: '진공에서 진행하는 전자기파 A의 진동수는 B의 2배이다. A와 B에 대한 설명으로 옳은 것은?\n① A의 속력은 B의 2배이다.\n② A의 주기는 B의 2배이다.\n③ A의 파장은 B의 절반이다.\n④ 두 전자기파의 파장은 같다.\n⑤ A가 한 번 진동할 동안 B는 두 번 진동한다.',
     standardCode: '[12물리03-01]',
     standard: '빛의 중첩과 간섭을 통해 빛의 파동성을 알고, 이를 이용한 기술과 현상을 예를 들어 설명할 수 있다.',
     confidence: 78,
@@ -108,6 +111,7 @@ const sampleQuestions: AnalyzedQuestion[] = [
 
 export default function Home() {
   const inputRef = useRef<HTMLInputElement>(null);
+  const figurePdfRef = useRef<HTMLInputElement>(null);
   const reviewInputRef = useRef<HTMLInputElement>(null);
   const [sourcePages, setSourcePages] = useState<string[]>([]);
   const [sourcePdf, setSourcePdf] = useState<File | null>(null);
@@ -287,6 +291,30 @@ export default function Home() {
     } finally { setLoadingFileName(''); operationRef.current = false; }
   }
 
+  async function linkOriginalFigures(file: File) {
+    if (busy || operationRef.current) return;
+    if (!/\.pdf$/i.test(file.name) || file.size > 64 * 1024 * 1024) {
+      setError('64MB 이하의 원본 PDF를 선택해 주세요.');
+      return;
+    }
+    operationRef.current = true;
+    setStatus('analyzing'); setLoadingFileName(file.name); setError('');
+    try {
+      const result = await runExamAnalysis(file, progress => {
+        setAnalysisState(progress); setAnalysisProgress(progress.percent);
+      });
+      const {questions, linked} = relinkPdfFigures(questionData, sourcePages, result.questions, result.sourcePages);
+      setWorkspace(current => ({...current, questions, recognitionNotice: linked
+        ? `기존 검토에 그림 ${linked}개를 연결했습니다. 검토 JSON을 저장하면 그림도 함께 보관됩니다.`
+        : '원문에서 위치와 설명이 일치하는 그림을 찾지 못했습니다. 문항 원문 캡처를 확인해 주세요.'}));
+      setSourcePdf(file);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '원본 PDF의 그림을 연결하지 못했습니다.');
+    } finally {
+      setStatus('ready'); setLoadingFileName(''); operationRef.current = false;
+    }
+  }
+
   async function saveCurrentToBank() {
     if (operationRef.current || status !== 'ready' || recognizingQuestion !== null || savingBank || isDemo) return;
     setSavingBank(true); setBankMessage('');
@@ -320,8 +348,18 @@ export default function Home() {
     const questions = review.questions.map(question => {
       const classified = classifyQuestion(question, catalog);
       if (fromDraft) return { ...classified, standardCode:question.standardCode, standard:question.standard, confidence:question.confidence, domain:question.domain };
+      // A saved course with no chosen code is a valid review state, even when
+      // the current classifier can offer new candidates for that course.
+      if (question.selectedSubjectKey && !question.standardCode) return {
+        ...classified, standardCode:'', standard:'성취기준을 선택해 주세요.', confidence:0,
+        mappingReason:undefined,
+      };
+      if (classified.manualStandardCode) return classified;
       const chosen = classified.standardCandidates?.find(candidate => candidate.code === question.standardCode);
       if (chosen) return { ...classified, standardCode:chosen.code, standard:chosen.standard, confidence:chosen.confidence, domain:chosen.domain };
+      if (question.selectedSubjectKey && question.standardCode) {
+        return chooseQuestionStandard(classified, catalog, question.standardCode) ?? classified;
+      }
       return classified;
     });
     const selectedIndex = Math.max(0, Math.min(index, questions.length - 1));
@@ -377,18 +415,9 @@ export default function Home() {
     } catch (reason) { setError(reason instanceof Error ? reason.message : '검토 JSON을 저장하지 못했습니다.'); }
   }
 
-  function updateSelectedStandard(code: string) {
-    const current = questionData[selected];
-    const candidate = current?.standardCandidates?.find((item) => item.code === code);
-    if (!candidate) return;
-    setQuestionData((current) => current.map((question, index) => index === selected ? {
-      ...question,
-      standardCode: candidate.code,
-      standard: candidate.standard,
-      domain: candidate.domain,
-      confidence: candidate.confidence,
-      mappingReason: candidate.reason ?? '사용자가 성취기준을 직접 선택했습니다.',
-    } : question));
+  function updateSelectedStandard(code: string, courseKey?: string) {
+    setQuestionData(current => current.map((question, index) =>
+      index === selected ? chooseQuestionStandard(question, standards, code, courseKey) ?? question : question));
   }
 
   function updateSelectedSubject(subjectKey: string) {
@@ -489,7 +518,10 @@ export default function Home() {
     const question = questionData[selected];
     if (operationRef.current || !question || question.sourceFormat === 'hwpx' || position < 8 || position > question.text.length - 8) return;
     if (questionData.length >= 200) { setError('PDF는 최대 200문항까지 나눌 수 있습니다.'); return; }
-    const [first, second] = splitPdfQuestion(question, position, questionData).map(part => classifyQuestion(part, standards));
+    let parts: [AnalyzedQuestion, AnalyzedQuestion];
+    try { parts = splitPdfQuestion(question, position, questionData); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : '문항을 나눌 수 없습니다.'); return; }
+    const [first, second] = parts.map(part => classifyQuestion(part, standards));
     setQuestionData((current) => [...current.slice(0, selected), first, second, ...current.slice(selected + 1)]);
     setFailedNumbers([]); setUnrequestedNumbers([]);
     setSelected(selected + 1);
@@ -500,9 +532,10 @@ export default function Home() {
     const previous = questionData[selected - 1];
     const current = questionData[selected];
     const questionCaptures = [...(previous.questionCaptures ?? []), ...(current.questionCaptures ?? [])].filter((capture, index, all) => all.findIndex((item) => item.image === capture.image) === index);
-    const sourceNumber = current.sourceQuestionNumber ?? current.number;
-    const continuation = new RegExp(`^\\s*${sourceNumber}\\s*[.)]`).test(current.text) ? current.text : `${sourceNumber}. ${current.text}`;
-    const merged = classifyQuestion({ ...previous, text: `${previous.text}\n${continuation}`, assessmentText: undefined, questionCaptures, captureReviewed: false, captureWarning: previous.captureWarning ?? current.captureWarning, textEdited:true, visualChoices:undefined, analysisWarning:undefined, figureImage: undefined, visionEnhanced: false, type: previous.type.replace('자동 추출', '수동 병합') }, standards);
+    let content: ReturnType<typeof mergePdfQuestionContent>;
+    try { content = mergePdfQuestionContent(previous, current); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : '문항을 합칠 수 없습니다.'); return; }
+    const merged = classifyQuestion({ ...previous, ...content, assessmentText: undefined, questionCaptures, captureReviewed: false, captureWarning: previous.captureWarning ?? current.captureWarning, textEdited:true, visualChoices:undefined, analysisWarning:undefined, figureImage: undefined, visionEnhanced: false, type: previous.type.replace('자동 추출', '수동 병합') }, standards);
     setQuestionData((items) => [...items.slice(0, selected - 1), merged, ...items.slice(selected + 1)]);
     setFailedNumbers([]); setUnrequestedNumbers([]);
     setSelected(selected - 1);
@@ -657,6 +690,7 @@ export default function Home() {
 
       <section aria-labelledby="file-heading" className="desk-inner desk-workspace">
         <input ref={inputRef} aria-label="PDF 또는 HWPX 시험지 선택" disabled={busy} type="file" accept=".pdf,.hwpx,application/pdf" className="hidden" onClick={event => { event.currentTarget.value = ''; }} onChange={event => event.target.files?.[0] && void handleFile(event.target.files[0])} />
+        <input ref={figurePdfRef} aria-label="그림을 연결할 원본 PDF 선택" disabled={busy} type="file" accept="application/pdf,.pdf" className="hidden" onClick={event => { event.currentTarget.value = ''; }} onChange={event => event.target.files?.[0] && void linkOriginalFigures(event.target.files[0])} />
         <input ref={reviewInputRef} aria-label="검토 파일 선택" disabled={busy} type="file" accept=".json,application/json" className="hidden" onClick={event => { event.currentTarget.value = ''; }} onChange={event => event.target.files?.[0] && void handleReviewFile(event.target.files[0])} />
         <div className={`desk-file ${opening ? 'desk-file-opening' : ''}`}>
           <div className="desk-file-main">
@@ -670,6 +704,7 @@ export default function Home() {
             </div>
             <div className="desk-file-actions">
               <Button className="desk-upload" disabled={busy} onClick={() => inputRef.current?.click()}><Upload />{isDemo ? '내 시험지 불러오기' : 'PDF·HWPX 불러오기'}</Button>
+              {!isDemo && !sourcePdf && questionData.some(hasLegacyFigure) && <Button variant="outline" disabled={busy} onClick={() => figurePdfRef.current?.click()}>원본 PDF에서 그림 연결</Button>}
               <Button className="desk-open-review" variant="outline" disabled={busy} onClick={() => reviewInputRef.current?.click()}><FileUp />검토 파일 열기</Button>
             </div>
           </div>
@@ -792,7 +827,7 @@ export default function Home() {
                           </div>
                           {/* The preview is keyboard focusable for horizontal scrolling of wide tables and math. */}
                           {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
-                          {!wideReview && <section className="review-question-body min-w-0 overflow-x-auto text-[15px] leading-7 focus-visible:outline-2 focus-visible:outline-ring" data-question-preview aria-label={`${questionLabel(question)} 문항 내용`} tabIndex={0}><Suspense fallback={normalizeQuestionText(question.text)}><MathText text={question.text} compact sourceImages={question.sourceFormat === 'hwpx' ? question.sourceImages ?? [] : undefined} /></Suspense></section>}
+                          {!wideReview && <section className="review-question-body min-w-0 overflow-x-auto text-[15px] leading-7 focus-visible:outline-2 focus-visible:outline-ring" data-question-preview aria-label={`${questionLabel(question)} 문항 내용`} tabIndex={0}><Suspense fallback={normalizeQuestionText(question.text)}><MathText text={question.text} compact sourceImages={question.sourceImages ?? (question.sourceFormat === 'hwpx' ? [] : undefined)} /></Suspense></section>}
                         </article>
                         {!wideReview && inlineOpen && selected === index && inspector}
                         </Fragment>;
@@ -829,7 +864,12 @@ export default function Home() {
       {answerOpen && <AnswerImportDialog questions={questionData} onApply={applyAnswers} onClose={() => setAnswerOpen(false)} />}
       {editingCapture !== null && questionData[editingCapture] && <CaptureEditor key={editingCapture} question={questionData[editingCapture]} sourcePages={sourcePages} sourcePdf={sourcePdf} onClose={() => setEditingCapture(null)} onSave={saveCaptureEdits} />}
       <footer className="mx-auto flex max-w-[1540px] flex-col gap-2 px-6 pb-8 text-xs leading-5 text-muted-foreground sm:flex-row sm:justify-between">
-        <span className="text-sm font-medium">제작자: 여광재(온양고등학교)<br /><a className="underline underline-offset-4 hover:text-foreground" href="https://github.com/RuneDaeg/munhang-map/blob/main/LICENSE" target="_blank" rel="noreferrer">MIT 라이선스</a></span>
+        <span className="text-sm font-medium">
+          제작자: 여광재(온양고등학교) · Rune<br />
+          <a className="underline underline-offset-4 hover:text-foreground" href="https://github.com/RuneDaeg/munhang-map/blob/main/LICENSE" target="_blank" rel="noreferrer">MIT 라이선스</a>
+          {' · '}
+          <a data-dorms-check-source="" className="underline underline-offset-4 hover:text-foreground" href="./usage.html" target="_blank" rel="noopener noreferrer">이용·보호 안내<span className="sr-only"> (새 탭)</span></a>
+        </span>
         <span>성취기준 데이터: worksheet-grab · 2022 개정 교육과정</span>
         <span className="flex flex-wrap gap-x-4"><a className="underline underline-offset-4 hover:text-foreground" href="https://github.com/pblsketch/worksheet-grab/tree/090e24e331f779a2e329cf686c5c5444f9221ca9/data" target="_blank" rel="noreferrer">데이터 출처</a><a className="underline underline-offset-4 hover:text-foreground" href="https://github.com/jkf87/hwpx-skill" target="_blank" rel="noreferrer">HWPX 구현 참고</a><a className="underline underline-offset-4 hover:text-foreground" href="https://github.com/KaTeX/KaTeX" target="_blank" rel="noreferrer">KaTeX</a></span>
       </footer>
@@ -849,7 +889,7 @@ function QuestionInspector({ question, catalog, canEditBoundary, canMerge, recog
   onEditCapture: () => void;
   onTextChange: (text: string) => void;
   onAnswerChange: (answer: string) => void;
-  onStandardChange: (code: string) => void;
+  onStandardChange: (code: string, courseKey?: string) => void;
   onSubjectChange: (subjectKey: string) => void;
   onRefresh: () => void;
   onRecognize: () => void;
@@ -862,13 +902,25 @@ function QuestionInspector({ question, catalog, canEditBoundary, canMerge, recog
   const [cursor, setCursor] = useState(0);
   const [showAllSubjects, setShowAllSubjects] = useState(false);
   const [showTypeset, setShowTypeset] = useState(false);
+  const [standardQuery, setStandardQuery] = useState('');
   const contentBlocks = useMemo(() => questionStructures(question.text), [question.text]);
   const boxCount = contentBlocks.filter((block) => block.kind === 'box').length;
   const tableCount = contentBlocks.filter((block) => block.kind === 'table').length;
   const allSubjects = useMemo(() => [...new Map(catalog.map((item) => [`${item.school}|${item.subject}`, `${item.school} · ${item.subject}`])).entries()], [catalog]);
   const subjectCandidates = question.subjectCandidates ?? [{ key: question.domain.replace(' · ', '|'), label: question.domain, confidence: question.confidence }];
   const standardCandidates = question.standardCandidates ?? [{ code: question.standardCode, standard: question.standard, domain: question.domain, confidence: question.confidence }];
-  const selectedSubject = subjectCandidates.find((candidate) => candidate.label === question.domain)?.key ?? subjectCandidates[0]?.key ?? '';
+  const selectedSubject = question.selectedSubjectKey ?? subjectCandidates.find(candidate => candidate.label === question.domain)?.key ?? subjectCandidates[0]?.key ?? '';
+  const manualSubject = question.selectedSubjectKey || (showAllSubjects && selectedSubject);
+  const displayedSubjects = showAllSubjects ? allSubjects : subjectCandidates.map(({key,label}) => [key,label]);
+  const selectedLabel = allSubjects.find(([key]) => key === selectedSubject)?.[1];
+  const courseStandards = useMemo(() => manualSubject ? catalog.filter(row => `${row.school}|${row.subject}` === manualSubject) : [], [catalog, manualSubject]);
+  const recommendedCodes = new Set(question.standardCandidates?.filter(candidate => candidate.domain.replace(' · ', '|') === manualSubject).map(candidate => candidate.code));
+  const searchTerms = standardQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const visibleStandards = manualSubject ? courseStandards.filter(row => {
+    const text = (row.code + row.statement).toLowerCase().replace(/\s+/g, '');
+    return searchTerms.every(term => text.includes(term));
+  }).map(row => ({ code:row.code, standard:row.statement })) : standardCandidates;
+  const visibleCode = visibleStandards.some(row => row.code === question.standardCode) ? question.standardCode : '';
   function insertLatex(value: string) {
     const position = textRef.current?.selectionStart ?? question.text.length;
     onTextChange(`${question.text.slice(0, position)}${value}${question.text.slice(position)}`);
@@ -902,7 +954,7 @@ function QuestionInspector({ question, catalog, canEditBoundary, canMerge, recog
             {(boxCount > 0 || tableCount > 0) && <Badge variant="secondary">{`상자 ${boxCount}개 · 표 ${tableCount}개`}</Badge>}
           </div>
           {contentBlocks.some((block) => block.kind === 'box' && block.inferred) && <p className="mb-2 text-xs text-muted-foreground">보기 제목과 항목·선택지 구분을 바탕으로 상자를 묶었습니다. 원문과 비교해 주세요.</p>}
-          <Suspense fallback={<p className="text-sm text-muted-foreground">문항 미리보기를 불러오는 중…</p>}><MathText text={question.text} sourceImages={question.sourceFormat === 'hwpx' ? question.sourceImages ?? [] : undefined} /></Suspense>
+          <Suspense fallback={<p className="text-sm text-muted-foreground">문항 미리보기를 불러오는 중…</p>}><MathText text={question.text} sourceImages={question.sourceImages ?? (question.sourceFormat === 'hwpx' ? [] : undefined)} /></Suspense>
           {question.visualChoices?.length ? <div className="mt-4 space-y-3" aria-label="원본 그림 선택지">
             <p className="text-sm font-semibold">그림 선택지 · 원본 모양 보존</p>
             {question.visualChoices.map((choice,index)=><figure key={`${choice.page}-${choice.label}-${index}`} className="border bg-white p-2"><figcaption className="text-sm text-muted-foreground">{choice.label} 원본 선택지 · 문서에 첨부됨</figcaption><img src={choice.image} alt={`${choice.label} 선택지의 칸 배치와 숫자·수식을 보존한 원본`} className="h-auto max-w-full" /></figure>)}
@@ -955,8 +1007,13 @@ function QuestionInspector({ question, catalog, canEditBoundary, canMerge, recog
         {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
         <section className="question-inspector-body p-3 sm:p-4" tabIndex={0} aria-label={`${questionLabel(question)} 문항 상세 내용 · 스크롤 가능`}>
           <div className="proof-pane-head"><h4>문항 편집</h4><span>{questionLabel(question)}</span></div>
-          {question.sourceFormat === 'hwpx' && <p className="mb-2 text-xs leading-5 text-muted-foreground">[삽입 그림: ID] 표식을 옮기면 화면과 DOCX·HWPX에서도 그 위치에 그림이 들어갑니다. ID는 바꾸지 마세요.</p>}
+          {!!question.sourceImages?.length && <p className="mb-2 text-xs leading-5 text-muted-foreground">[삽입 그림: ID] 표식을 옮기면 화면과 DOCX·HWPX에서도 그 위치에 그림이 들어갑니다. ID는 바꾸지 마세요.</p>}
           <QuestionTextEditor ref={textRef} value={question.text} onChange={onTextChange} onCursor={setCursor} />
+          <div className="mt-3 rounded-xl border p-3">
+            {question.sourceItemId && <p className="mb-2 text-xs text-muted-foreground">원본 문항 코드: {question.sourceItemId} · {question.sectionLabel}</p>}
+            <QuestionAnswerField id="question-answer" question={question} value={question.answer ?? ''} onChange={onAnswerChange} />
+            <p className="mt-2 break-words text-xs text-muted-foreground">{question.answerSource && `출처: ${question.answerSource} · `}정답은 ‘정답 포함 (교사용)’을 선택하면 문서에 들어갑니다.</p>
+          </div>
           <div className="mt-3 flex flex-wrap items-center gap-1.5">
             <span className="mr-1 text-xs font-semibold text-muted-foreground">LaTeX 삽입</span>
             <Button variant="outline" size="sm" onClick={() => insertLatex('$\\frac{a}{b}$')}>분수</Button>
@@ -981,12 +1038,6 @@ function QuestionInspector({ question, catalog, canEditBoundary, canMerge, recog
             <Button variant="outline" size="sm" disabled={!canEditBoundary || question.sourceFormat === 'hwpx' || !canMerge} onClick={onMerge}>이전 문항과 합치기</Button>
           </div>
           <p className="mt-2 text-xs leading-5 text-muted-foreground">{question.sourceFormat === 'hwpx' ? 'HWPX는 정답·해설·그림의 문항별 연결을 보존하기 위해 여기서 분리·병합하지 않습니다. 경계가 틀리면 한글 원본을 수정해 다시 가져오세요.' : '경계가 틀리면 새 문항이 시작되는 위치에 커서를 놓고 나누세요.'}</p>
-          <div className="mb-4 rounded-xl border p-3">
-            {question.sourceItemId && <p className="mb-2 text-xs text-muted-foreground">원본 문항 코드: {question.sourceItemId} · {question.sectionLabel}</p>}
-            <label htmlFor="question-answer" className="block text-sm font-semibold">정답 · 본문과 별도 저장</label>
-            <input id="question-answer" maxLength={500} value={question.answer ?? ''} onChange={event => onAnswerChange(event.target.value)} placeholder="예: ③, 24, 1/2" className="mt-2 w-full rounded border bg-background px-3 py-2 text-sm" />
-            <p className="mt-1 break-words text-xs text-muted-foreground">{question.answerSource ? `출처: ${question.answerSource}` : '정답 파일을 연결하거나 직접 입력하세요.'} 문서에는 정답 포함을 선택할 때만 들어갑니다.</p>
-          </div>
           {(question.explanation || question.explanationImages?.length) && <details className="mb-4 rounded-xl border p-3">
             <summary className="cursor-pointer text-sm font-semibold">원문 해설 보기 · 검토 JSON·문제함에만 보존</summary>
             <Suspense fallback={<p>해설을 불러오는 중…</p>}><MathText text={question.explanation ?? ''} sourceImages={question.sourceFormat === 'hwpx' ? question.explanationImages ?? [] : undefined} /></Suspense>
@@ -1010,16 +1061,24 @@ function QuestionInspector({ question, catalog, canEditBoundary, canMerge, recog
           <div className="my-5 h-px bg-border" />
           <div>
             <label htmlFor="question-subject" className="text-xs font-semibold text-muted-foreground">이 문항의 교과 후보</label>
-            <NativeSelect id="question-subject" value={selectedSubject} onChange={(event) => { onSubjectChange(event.target.value); setShowAllSubjects(false); }} className="mt-2 w-full">
-              {showAllSubjects ? allSubjects.map(([key, label]) => <NativeSelectOption key={key} value={key}>{label}</NativeSelectOption>) : subjectCandidates.map((candidate) => <NativeSelectOption key={candidate.key} value={candidate.key}>{candidate.label}</NativeSelectOption>)}
+            <NativeSelect id="question-subject" value={selectedSubject} onChange={(event) => { onSubjectChange(event.target.value); setStandardQuery(''); setShowAllSubjects(false); }} className="mt-2 w-full">
+              {!selectedSubject && <NativeSelectOption value="" disabled>교과를 선택하세요</NativeSelectOption>}
+              {selectedLabel && !displayedSubjects.some(([key]) => key === selectedSubject) && <NativeSelectOption value={selectedSubject}>{selectedLabel}</NativeSelectOption>}
+              {displayedSubjects.map(([key, label]) => <NativeSelectOption key={key} value={key}>{label}</NativeSelectOption>)}
             </NativeSelect>
             <Button variant="ghost" size="sm" className="mt-1" onClick={() => setShowAllSubjects((value) => !value)}>{showAllSubjects ? '추천 교과만 보기' : '다른 교과 직접 선택'}</Button>
           </div>
           <div className="mt-5">
-            <label htmlFor="question-standard" className="text-xs font-semibold text-muted-foreground">성취기준 후보</label>
-            <NativeSelect id="question-standard" value={question.standardCode} onChange={(event) => onStandardChange(event.target.value)} className="mt-2 w-full">
-              {standardCandidates.map((candidate) => <NativeSelectOption key={candidate.code} value={candidate.code}>{candidate.code}</NativeSelectOption>)}
+            {manualSubject && <div className="mb-3">
+              <label htmlFor="question-standard-search" className="text-xs font-semibold text-muted-foreground">성취기준 검색</label>
+              <input id="question-standard-search" type="search" value={standardQuery} onChange={event => setStandardQuery(event.target.value)} placeholder="코드 또는 내용으로 검색" className="mt-2 w-full rounded-lg border bg-background px-3 py-2 text-sm" />
+            </div>}
+            <label htmlFor="question-standard" className="text-xs font-semibold text-muted-foreground">{manualSubject ? `이 교과의 성취기준 · ${visibleStandards.length}개` : '성취기준 후보'}</label>
+            <NativeSelect id="question-standard" value={visibleCode} disabled={!visibleStandards.length} onChange={(event) => { onStandardChange(event.target.value, manualSubject || undefined); setShowAllSubjects(false); }} className="mt-2 w-full">
+              {(!visibleCode || manualSubject) && <NativeSelectOption value="" disabled>성취기준을 선택하세요</NativeSelectOption>}
+              {visibleStandards.map(row => <NativeSelectOption key={row.code} value={row.code}>{manualSubject && recommendedCodes.has(row.code) ? '추천 · ' : ''}{row.code} {row.standard}</NativeSelectOption>)}
             </NativeSelect>
+            {manualSubject && !visibleStandards.length && <output className="mt-2 block text-xs text-muted-foreground">{standardQuery.trim() ? '검색 결과가 없습니다.' : '등록된 성취기준이 없습니다.'}</output>}
           </div>
           <p className="mt-4 rounded-xl border border-primary/10 bg-primary/5 p-4 text-sm leading-6 text-foreground/80">{question.standard}</p>
           <Button variant="outline" className="mt-3 w-full" onClick={onRefresh}>수정한 문장으로 후보 다시 찾기 <ScanSearch /></Button>

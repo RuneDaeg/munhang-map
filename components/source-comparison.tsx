@@ -60,7 +60,7 @@ export function SourceComparison({ question }: { question: AnalyzedQuestion }) {
             {/* Scrollable content must accept keyboard focus for arrow-key navigation. */}
             {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
             <section tabIndex={0} aria-label="추출 내용 스크롤" className="proof-compare-text min-h-0 flex-1 overflow-auto overscroll-contain p-4 text-[15px] sm:p-6 leading-7 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring">
-              <Suspense fallback={question.text}><MathText text={question.text} sourceImages={question.sourceFormat === 'hwpx' ? question.sourceImages ?? [] : undefined} /></Suspense>
+              <Suspense fallback={question.text}><MathText text={question.text} sourceImages={question.sourceImages ?? (question.sourceFormat === 'hwpx' ? [] : undefined)} /></Suspense>
               {question.visualChoices?.map((choice, i) => (
                 <figure key={i} className="mt-3 border p-2">
                   <figcaption className="text-xs text-muted-foreground">{choice.label} 그림 선택지</figcaption>

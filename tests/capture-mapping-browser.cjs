@@ -42,6 +42,10 @@ async function main() {
         result.externalRequests.push(url.origin);
         return route.abort();
       }
+      if (url.pathname === '/api/version-check') {
+        const { version } = require('../package.json');
+        return route.fulfill({json:{version, releaseUrl:`https://github.com/RuneDaeg/munhang-map/releases/tag/v${version}`, downloadUrl:null, checkedAt:new Date().toISOString()}});
+      }
       if (url.pathname === '/api/recognize') {
         if (request.method() === 'GET') return route.fulfill({ json: {
           available: false, local: true, settingsUrl: '/settings.html',
@@ -107,6 +111,24 @@ async function main() {
     });
     await expect(page.getByRole('article', { name: '1번 추출 문항', exact: true })).toBeVisible();
     const standardSelect = page.locator('#question-standard');
+    const subjectSelect = page.locator('#question-subject');
+    await expect(standardSelect).toHaveValue(''); // The saved course had no chosen standard.
+    await page.getByRole('button', { name: '다른 교과 직접 선택' }).click();
+    await subjectSelect.selectOption('고등학교|기하');
+    await expect(subjectSelect).toHaveValue('고등학교|기하');
+    await expect(standardSelect).toHaveValue('');
+    const search = page.getByRole('searchbox', { name: '성취기준 검색' });
+    await search.fill('포물선');
+    await expect(standardSelect.locator('option').filter({hasText: '포물선'}).first()).toBeAttached();
+    await search.fill('없는 검색어');
+    await expect(page.getByText('검색 결과가 없습니다.', {exact:true})).toBeVisible();
+    await search.fill('12기하01-02');
+    await standardSelect.selectOption('[12기하01-02]');
+    await page.getByRole('button', { name: '수정한 문장으로 후보 다시 찾기' }).click();
+    await expect(standardSelect).toHaveValue('[12기하01-02]');
+    await page.getByRole('button', { name: '다른 교과 직접 선택' }).click();
+    await subjectSelect.selectOption('고등학교|대수');
+    await expect(search).toHaveValue('');
     const current = await standardSelect.inputValue();
     const options = await standardSelect.locator('option').evaluateAll(nodes => nodes.map(node => node.value));
     const changed = options.find(code => code && code !== current);

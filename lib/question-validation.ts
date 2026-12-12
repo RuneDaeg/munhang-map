@@ -74,18 +74,14 @@ export function validateQuestion(
       '적합한 성취기준 후보를 찾지 못했습니다. 교과·평가 요소를 확인해 주세요.',
     );
   if (catalog && question.standardCode) {
-    const standard = catalog.find((s) => s.code === question.standardCode);
-    if (!standard)
+    const records = catalog.filter(row => row.code === question.standardCode);
+    if (!records.length)
       add('code_not_in_catalog', '성취기준 코드가 카탈로그에 없습니다.');
-    else if (
-      question.selectedSubjectKey
-        ? question.selectedSubjectKey !==
-          `${standard.school}|${standard.subject}`
-        : question.examSubject?.subjectKeys.length &&
-          !question.examSubject.subjectKeys.includes(
-            `${standard.school}|${standard.subject}`,
-          )
-    )
+    else if (!records.some(row => {
+      const key = `${row.school}|${row.subject}`;
+      return question.selectedSubjectKey ? question.selectedSubjectKey === key :
+        !question.examSubject?.subjectKeys.length || question.examSubject.subjectKeys.includes(key);
+    }))
       add(
         'code_out_of_scope',
         '머리글에서 감지한 교과 범위 밖의 성취기준입니다.',

@@ -26,11 +26,11 @@ function SourceImage({ id, images }: { id: string; images: ImageMap }) {
   // book illustrations to a remote optimizer or resolve remote/SVG sources.
   return <span className="my-2 inline-block max-w-full align-middle" data-source-image-id={id}>
     {/* oxlint-disable-next-line next/no-img-element */}
-    <img src={image.image} alt={image.label || `HWPX 삽입 그림 ${id}`} loading="lazy" className="h-auto max-w-full bg-white object-contain" />
+    <img src={image.image} alt={image.label || `문항 삽입 그림 ${id}`} loading="lazy" className="h-auto max-w-full bg-white object-contain" />
   </span>;
 }
 
-function MathParts({ text, underline = false }: { text: string; underline?: boolean }) {
+function MathParts({ text, underline = false, accessibleMath = false }: { text: string; underline?: boolean; accessibleMath?: boolean }) {
   const parts = splitMathText(normalizeQuestionText(text));
   return (
     <>
@@ -45,7 +45,7 @@ function MathParts({ text, underline = false }: { text: string; underline?: bool
           /\\boxed\s*\{\s*\\text\s*\{([㉠-㉻ⓐ-ⓩ①-⑳ㄱ-ㅎ])\}\s*\}/g,
           '\\boxed{\\vphantom{Hg}\\text{$1}}',
         );
-        const html = katex.renderToString(expression, { displayMode, throwOnError: false, strict: false, trust: false, output: 'html' });
+        const html = katex.renderToString(expression, { displayMode, throwOnError: false, strict: false, trust: false, output: accessibleMath ? 'htmlAndMathml' : 'html' });
         // Parent text-decoration does not cross KaTeX's inline-block boxes.
         // Give just the expression its own bottom border (not the whole row).
         const rendered = <span className={underline ? 'inline-block border-b border-current' : undefined} dangerouslySetInnerHTML={{ __html: html }} />;
@@ -57,11 +57,11 @@ function MathParts({ text, underline = false }: { text: string; underline?: bool
   );
 }
 
-function InlineMath({ text, images }: { text: string; images?: ImageMap }) {
+function InlineMath({ text, images, accessibleMath = false }: { text: string; images?: ImageMap; accessibleMath?: boolean }) {
   return <>{textRuns(text).map((run,index)=>{
-    let content=images === undefined ? <MathParts text={run.text} underline={run.underline}/> : <>{splitSourceImageMarkers(run.text).map((part, partIndex) => part.kind === 'image'
+    let content=images === undefined ? <MathParts text={run.text} underline={run.underline} accessibleMath={accessibleMath} /> : <>{splitSourceImageMarkers(run.text).map((part, partIndex) => part.kind === 'image'
       ? <SourceImage key={partIndex} id={part.id} images={images} />
-      : <MathParts key={partIndex} text={part.text} underline={run.underline} />)}</>;
+      : <MathParts key={partIndex} text={part.text} underline={run.underline} accessibleMath={accessibleMath} />)}</>;
     if(run.underline) content=<u>{content}</u>;
     if(run.bold) content=<strong>{content}</strong>;
     return <span key={index}>{content}</span>;
@@ -103,13 +103,14 @@ function ContentBlocks({ text, compact, images }: { text: string; compact: boole
   </div>;
 }
 
-function MathText({ text, compact = false, sourceImages }: { text: string; compact?: boolean; sourceImages?: SourceImages }) {
+function MathText({ text, compact = false, inlineOnly = false, sourceImages }: { text: string; compact?: boolean; inlineOnly?: boolean; sourceImages?: SourceImages }) {
   const sources = useMemo(() => {
     if (sourceImages === undefined) return undefined;
     try { return { images: new Map(readSourceImages(sourceImages).map(image => [image.id, image])), invalid: false }; }
     catch { return { images: new Map<string, SourceImages[number]>(), invalid: true }; }
   }, [sourceImages]);
   const referenced = useMemo(() => sources ? referencedSourceImageIds(text) : new Set<string>(), [sources, text]);
+  if (inlineOnly) return <InlineMath text={text} images={sources?.images} accessibleMath />;
   return <>
     {sources?.invalid && <p role="alert" className="mb-2 rounded border border-amber-500 bg-amber-50 px-2 py-1 text-sm text-amber-900">삽입 그림 데이터가 올바르지 않아 표시하지 않았습니다. 원본 파일을 다시 불러와 주세요.</p>}
     <ContentBlocks text={text} compact={compact} images={sources?.images} />

@@ -24,12 +24,33 @@ function repairMathEscapes(value: string): string {
     // oxlint-disable-next-line no-control-regex -- JSON-decoded beta.
     .replace(/\u0008(eta)(?![A-Za-z])/g, '\\b$1')
     .replace(/\t(o|imes|heta|au|an)(?![A-Za-z])/g, '\\t$1')
-    .replace(/\t(frac|ilde)(?=\s*\{)/g, '\\t$1')
+    .replace(/\t(frac|ilde|extit|extbf|extrm)(?=\s*\{)/g, '\\t$1')
     // oxlint-disable-next-line no-control-regex -- A JSON form feed swallowed the f in frac.
     .replace(/\u000crac(?=\s*\{)/g, '\\frac')
     .replace(/\right(?=\s*(?:[()[\]|.]|\\))/g, '\\right')
     // A typeset lim with a condition is an operator, not a text subscript.
     .replace(/\\(?:text|mathrm|operatorname)\s*\{\s*lim\s*\}(?=\s*(?:_|\\limits))/g, '\\lim');
+}
+
+/** Upright letter runs can spell one printed operator. Only join a complete
+ * name with an argument or script, preserving products, units and prose. */
+function normalizeRomanOperators(value: string): string {
+  const tokens = /\\(?:text|operatorname)\s*\{|(?:\\mathrm\{[a-z]+\})+/g;
+  let output = '', offset = 0;
+  for (let match = tokens.exec(value); match; match = tokens.exec(value)) {
+    if (!match[0].startsWith('\\mathrm')) {
+      const end = closingBrace(value, tokens.lastIndex - 1);
+      tokens.lastIndex = end < 0 ? value.length : end + 1;
+      continue;
+    }
+    const name = match[0].replace(/\\mathrm\{([a-z]+)\}/g, '$1');
+    const next = value.slice(tokens.lastIndex).match(/^\s*(.)/u)?.[1] ?? '';
+    if (!/^(?:sin|cos|tan|log|ln)$/.test(name) || !/^[\p{L}\d(\\_^|]$/u.test(next)) continue;
+    output += value.slice(offset, match.index) + '\\' + name;
+    if (/^[A-Za-z]/.test(value.slice(tokens.lastIndex, tokens.lastIndex + 1))) output += ' ';
+    offset = tokens.lastIndex;
+  }
+  return output + value.slice(offset);
 }
 
 /** Keep renderer and syntax validation on the same operator layout. */
@@ -81,7 +102,7 @@ function uprightChemicalFormulae(value: string): string {
 function repairProseNewlines(value: string): string {
   // Preserve code/quoted strings and doubled escapes. Only recognizable list
   // starts justify turning a literal backslash-n into a real prose line break.
-  return value.replace(/(`+)[\s\S]*?\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?<!\\)\\n(?=[ \t]*(?:[•○◦]|ㅇ(?=[ \t.]|$)|[ㄱ-ㅎ](?=[ \t]*[.)．]|[ \t]+[가-힣㉠-㉻])|\\(?:bullet|textbullet|circ)\b))/g,
+  return value.replace(/(`+)[\s\S]*?\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?<!\\)\\n(?=[ \t]*(?:\([ \t]*[가나다라마바사아자차카타파하][ \t]*\)|[•○◦]|ㅇ(?=[ \t.]|$)|[ㄱ-ㅎ](?=[ \t]*[.)．]|[ \t]+[가-힣㉠-㉻])|\\(?:bullet|textbullet|circ)\b))/g,
     (match) => match === '\\n' ? '\n' : match);
 }
 
@@ -192,7 +213,7 @@ export function normalizeQuestionText(value: string): string {
   const chemistry = hasChemistryContext(repaired);
   const prose = splitMathText(repaired).map((part) => {
     if (!part.math) return part.text;
-    const repairedExpression = repairMathEscapes(part.text);
+    const repairedExpression = normalizeRomanOperators(repairMathEscapes(part.text));
     const expression = chemistry ? uprightChemicalFormulae(repairedExpression) : repairedExpression;
     const unwrapped = unwrapText(expression);
     // Labels inside actual formulae (fractions, subscripts, matrices, etc.)

@@ -8,6 +8,7 @@ type TextItem = {
   fontName: string;
   transform: number[];
   width: number;
+  hasEOL?: boolean;
 };
 type Font = { name?: string; data?: Uint8Array };
 type Operators = { fnArray: number[]; argsArray: unknown[][] };
@@ -95,11 +96,15 @@ const equationCharacters: Record<number, string> = {
   0xe0fc: 'x',
   0xe0fd: 'y',
   0xe0fe: 'z',
+  0xe006: 'G', 0xe011: 'R', 0xe0f6: 'r',
+  0xe05f: '˙', 0xe063: 'ˆ', // spacing accents; the layout pass attaches their bases
+  0xe0a9: 'ν', 0xe0b1: 'ϕ', 0xe0b3: 'ψ', 0xe0b4: 'ω', 0xe0b6: 'ℏ',
+  0xe100: '⎡', 0xe102: '⎤', 0xe103: '⎣', 0xe104: '⎦', 0xe105: '⎥',
 };
 
 // Only fingerprints are distributed, never the copyrighted embedded font.
 // Generated from the supplied PDF and visually checked against its glyphs.
-const verifiedOutlines: Record<string, string> = {
+const verifiedOutlines: Record<string, string | readonly string[]> = {
   // Additional outlines visually checked in the supplied 2026 math/Korean PDFs.
   '220:73785a1f:a94d1faf':'A', '378:73792c2c:83222c0':'B',
   '426:a6e70dc:419b064a':'S', '136:34306c36:c05db9cc':'{',
@@ -109,7 +114,7 @@ const verifiedOutlines: Record<string, string> = {
   '132:8f158381:51b09431':'⎨', '78:9a1a2c94:60de1206':'⎩',
   '32:917c28e4:76e4613a':'⎪', '374:e892a092:14211932':'α',
   '204:510e6a71:a326d73f':'θ', '242:fb35844:fb6d7b32':'π',
-  '312:27313dee:d2991da4':'f', '32:f631fa37:79e53b63':'|',
+  '312:27313dee:d2991da4':'f', '32:f631fa37:79e53b63':['|', '⎥'], // same outline, distinct source codes
   '496:bc05111:b75fc567':'ᄒᆡ', '668:47cabd9:799a0671':'ᄅᆞᆯ',
   '204:2190d32e:c80f4134':'ᄂᆞ', '402:185b67a1:15912f3':'ᄆᆞᆫ',
   '34:92f9a4f6:697a4d7a':'−',
@@ -200,6 +205,16 @@ const verifiedOutlines: Record<string, string> = {
   '406:8ce76e6d:4c82a563': 'z',
   '128:6768cf35:46aa8593': 'Z',
   '256:221d5271:dd05026d': 'e',
+  // Physics source sheets: retaining the accent and scalable delimiter pieces
+  // as distinct atoms lets the layout pass associate them by position.
+  '372:eca4fe12:10feb626': 'G', '444:fcd91d1:6ffe449f': 'R',
+  '318:c4d3a05b:37fe39cb': 'f', '292:b8e9dc3:7c53faa1': 'r',
+  '178:e5801535:d4539c57': 'ν', '282:c8ad3cd:b49429b9': 'ω',
+  '294:f2d89835:b0bf8b2b': 'ϕ', '406:271a6984:651302a': 'ψ',
+  '380:cbc32891:7851d4bb': 'ℏ', '34:c5d08faf:c4cd48d5': 'ˆ',
+  '72:b49bdebf:3718cc3d': '˙', '42:fce771d0:94d12362': '⎡',
+  '40:51a2a86e:c5a7ddfe': '⎣', '42:96d19556:2e534012': '⎤',
+  '42:a471ea2b:c9c20dd7': '⎦',
 };
 
 // The history source uses one broken ToUnicode value (U+F000) for BOTH title
@@ -312,7 +327,7 @@ const verifiedItalicOutlines = new Set([
   '442:b582f127:e24eaa43',
   '430:e2ac64e5:b07828eb', // source italic beta, including an isolated biology label
   '224:835fe81d:cfc8188b', '406:8ce76e6d:4c82a563',
-  '256:221d5271:dd05026d',
+  '256:221d5271:dd05026d', '318:c4d3a05b:37fe39cb', '292:b8e9dc3:7c53faa1',
 ]);
 const verifiedMatrixOutlines = new Set([
   '378:73792c2c:83222c0', '292:f59e6245:6de39f23',
@@ -323,6 +338,7 @@ const verifiedMatrixOutlines = new Set([
   '472:8dca3b8c:64972b5a', '386:59265a18:38c60f06',
   '300:d0297d58:c85afc52',
   '354:600d98a3:afde3a41', '128:6768cf35:46aa8593',
+  '372:eca4fe12:10feb626', '444:fcd91d1:6ffe449f',
 ]);
 type SourceFontRole = 'roman' | 'italic' | 'matrix' | '';
 
@@ -492,7 +508,11 @@ function fontDecoders(
         if (!cache.has(code))
           cache.set(code, glyphOutlineFingerprint(font.data, code));
         const fingerprint = cache.get(code);
-        const replacement = fingerprint ? verifiedOutlines[fingerprint] : undefined;
+        const outline = fingerprint ? verifiedOutlines[fingerprint] : undefined;
+        // The right-bracket extender and a vertical bar have the same drawing.
+        // Distinguish these only when the verified source code also agrees.
+        const replacement = typeof outline === 'string' ? outline
+          : typeof allowed === 'string' && outline?.includes(allowed) ? allowed : undefined;
         const verified = replacement && (Array.isArray(allowed) ? allowed.includes(replacement) : allowed === replacement);
         const role: SourceFontRole = fingerprint && asciiLetter && verifiedRomanOutlines[fingerprint] === glyph.unicode
           ? 'roman'
@@ -537,6 +557,10 @@ export function splitEquationTextItems(
     ...glyph, fontName: area.fontName, baseline: area.baseline, height: area.height,
   })));
   const roofs = glyphs.filter(g => decoders.get(g.fontName)?.get(g.text) === '─');
+  const accents = glyphs.filter(g => {
+    const decoded = decoders.get(g.fontName)?.get(g.text);
+    return decoded === 'ˆ' || decoded === '˙';
+  });
   return items.flatMap(candidate => {
     const item = candidate as Partial<TextItem>;
     const decoder = item.fontName ? decoders.get(item.fontName) : undefined;
@@ -554,28 +578,62 @@ export function splitEquationTextItems(
       roof.baseline < baseline - height * .12 && roof.baseline > baseline - height * .85 &&
       roof.right > x + height * .15 && roof.x < right - height * .15 &&
       (roof.x > x + height * .15 || roof.right < right - height * .15));
-    if (!/[√()[\]{}|]/u.test(decoded) && !partialRoofs.length) return [candidate];
+    const overlappingAccents = accents.filter(accent => accent.fontName === item.fontName &&
+      accent.baseline < baseline - height * .12 && accent.baseline > baseline - height * .85 &&
+      accent.x < right && accent.right > x);
+    if (!/[√()[\]{}|]/u.test(decoded) && !partialRoofs.length && !overlappingAccents.length) return [candidate];
     const baselineTolerance = /^[([{]/u.test(decoded) ? height * .3 : height * .18;
     // PDF.js may omit the final character-spacing advance from a merged text
     // item's width. Permit only a small final advance; the full source glyph
     // sequence must still match, so neighbouring formula text cannot leak in.
     const endTolerance = Math.max(.06, height * .12);
+    // With a merged run, PDF.js may report the next character's starting
+    // position as the end of the previous character, including extra kerning.
+    // A marked prefix can still be separated at the next painted origin.
+    const markedRun = partialRoofs.length > 0 || overlappingAccents.length > 0;
+    const matchEndTolerance = markedRun ? Math.max(endTolerance, height * .2) : endTolerance;
     const source = glyphs.filter(g => g.fontName === item.fontName && g.text.trim() &&
-      g.x >= x - .06 && g.x < right && g.right <= right + endTolerance && g.right > g.x &&
+      g.x >= x - .06 && g.x < right && g.right <= right + matchEndTolerance && g.right > g.x &&
       Math.abs(g.baseline - baseline) <= baselineTolerance)
       .sort((l, r) => l.x - r.x);
     if (source.length < 2 || source.map(g => g.text).join('').replace(/\s/gu, '') !== item.str.replace(/\s/gu, '') ||
-      Math.abs(source[0].x - x) > .06 || Math.abs(source.at(-1)!.right - right) > endTolerance ||
-      // Delimiter/radical outlines can legitimately overlap slightly. Repeated
-      // painted glyphs are rejected by the exact text-sequence check above.
-      source.some((g, i) => i && g.x < source[i - 1].right - height*.12)) return [candidate];
+      Math.abs(source[0].x - x) > .06 || Math.abs(source.at(-1)!.right - right) > matchEndTolerance)
+      return [candidate];
     const structural = (g: typeof source[number]) => /^[√()[\]{}|]$/u.test(decoder.get(g.text) || g.text);
+    // A centered dot or hat belongs to one painted letter, e.g. H in "H =".
+    // Its ink can overhang the letter. Splitting at the accent's raw edges
+    // would include punctuation or a second operand in the operator's base.
+    const accented = new Set<typeof source[number]>();
+    for (const accent of overlappingAccents) {
+      const center = (accent.x + accent.right) / 2;
+      const bases = source.filter(g => /^\p{L}$/u.test(decoder.get(g.text) || g.text) &&
+        Math.abs((g.x + g.right) / 2 - center) <= (g.right - g.x) * .4);
+      if (bases.length === 1) accented.add(bases[0]);
+    }
+    if (Math.abs(source.at(-1)!.right - right) > endTolerance ||
+      source.some((g, i) => i && g.x < source[i - 1].right - height * .12)) {
+      const first = source[0], next = source[1];
+      const prefixMarked = accented.has(first) || partialRoofs.some(roof =>
+        Math.abs(roof.x - first.x) <= height * .15 && Math.abs(roof.right - first.right) <= height * .15);
+      // The suffix has ambiguous glyph advances (operators with negative
+      // kerning, for example). Preserve its text and width as one source run.
+      if (!prefixMarked || !/^\p{L}$/u.test(decoder.get(first.text) || first.text) ||
+        next.x < first.right - height * .08 || next.x >= right ||
+        source.some((g, i) => i && g.x <= source[i - 1].x + .06)) return [candidate];
+      const tx = next.x - e, ty = next.baseline - f, scale = next.height / height;
+      return [
+        {...item, str:first.text, width:first.right - first.x},
+        {...item, str:item.str.trimStart().slice(first.text.length).trimStart(), width:right - next.x,
+          transform:[t[0], t[1], t[2] * scale, t[3] * scale,
+            (d * tx - c * ty) / determinant, (-b * tx + a * ty) / determinant]},
+      ];
+    }
     const groups: typeof source[] = [];
     for (const glyph of source) {
       const group = groups.at(-1), previous = group?.at(-1);
       const crossesRoof = previous && partialRoofs.some(roof => [roof.x, roof.right].some(edge =>
         edge >= previous.right - height * .12 && edge <= glyph.x + height * .12));
-      if (!previous || structural(glyph) || structural(previous) || crossesRoof ||
+      if (!previous || structural(glyph) || structural(previous) || accented.has(glyph) || accented.has(previous) || crossesRoof ||
         Math.abs(glyph.height - previous.height) > height * .08 ||
         Math.abs(glyph.baseline - previous.baseline) > height * .08) groups.push([glyph]);
       else group!.push(glyph);
@@ -662,6 +720,7 @@ export function extractPositionedText(
     ? positionedTitleMarks(operators, ops, viewport, getFont) : [];
   let recoveredGlyphs = 0;
   const positioned: PositionedRun[] = [];
+  let previousProse: PositionedRun | undefined;
   for (const candidate of sourceItems) {
     const item = candidate as Partial<TextItem>;
     if (
@@ -669,8 +728,11 @@ export function extractPositionedText(
       !item.str.trim() ||
       !item.transform ||
       !item.fontName
-    )
+    ) {
+      // PDF.js can expose an actual word space as a standalone text item.
+      previousProse = undefined;
       continue;
+    }
     const decoder = decoders.get(item.fontName);
     let equation = false,
       sourceFontName: string | undefined;
@@ -717,8 +779,18 @@ export function extractPositionedText(
         ? `\\${chunk.role === 'italic' ? 'mathit' : 'mathrm'}{${escape(chunk.text)}}`
         : escape(chunk.text)).join('');
     }
+    const gap = previousProse ? x - (previousProse.x + previousProse.width) : Infinity;
+    // Type 3 subsets can alternate in the middle of one printed word.
+    const continuesWord = !equation && previousProse
+      && (previousProse.fontName === item.fontName || (sourceFontName && previousProse.sourceFontName === sourceFontName)
+        || (Math.abs(gap) <= height * .02 && /[가-힣]$/u.test(previousProse.text) && /^[가-힣]/u.test(text)))
+      && !/^\s/u.test(item.str) && /[\p{L}\p{Nd}/]$/u.test(previousProse.text) && /^[\p{L}\p{Nd}/]/u.test(text)
+      && Math.abs(previousProse.baseline - baseline) < height * .08
+      && Math.abs(previousProse.height - height) < height * .08
+      && gap >= -height * .12 && gap <= height * .12;
     positioned.push({
       text,
+      ...(continuesWord && previousProse ? { continuationOfX: previousProse.x } : {}),
       mathRole:
         equation && decoder?.get('\ue06e') === '→' && item.str.trim() === '\ue06e'
           ? 'vectorArrow'
@@ -737,6 +809,7 @@ export function extractPositionedText(
       height,
       width: item.width ?? 0,
     });
+    previousProse = !equation && !item.hasEOL && !/\s$/u.test(item.str) ? positioned.at(-1) : undefined;
   }
   const styled = inferPdfTextStyles(positioned,rules,operators,ops,viewport,getFont).map(item =>
     // Short variable atoms can also be printed with an explicitly italic body
@@ -749,8 +822,9 @@ export function extractPositionedText(
   const restored = math.sourceConserved ? math.items : styled;
   return {
     items: inferPdfMathUnderlines(restored, rules).map(
-      ({ text, x, y, width, height, mathRole, sourceBounds, bold, underline }) => ({
+      ({ text, x, y, width, height, mathRole, sourceBounds, bold, underline, continuationOfX }) => ({
         text,
+        ...(continuationOfX !== undefined ? { continuationOfX } : {}),
         x,
         y,
         width,

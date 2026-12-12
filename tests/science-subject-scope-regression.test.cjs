@@ -12,6 +12,16 @@ const { layoutPage, locateQuestions } = require('../lib/pdf-layout.ts');
 const catalog = parseStandardsCsv(fs.readFileSync(path.join(__dirname, '../public/data/achievement-standards.csv'), 'utf8'));
 const chemistry = ['고등학교|화학', '고등학교|물질과 에너지', '고등학교|화학 반응의 세계'].sort();
 
+test('standalone subject titles and contest covers narrow related standards without inferring a school from a teacher exam', () => {
+  const teacher = detectExamSubject('중등학교교사 임용후보자 선정경쟁시험\n물 리\n전공 A', catalog, 1);
+  assert.equal(teacher.label, '물리학');
+  assert.deepEqual(teacher.subjectKeys.slice().sort(), ['고등학교|물리학','고등학교|역학과 에너지','고등학교|전자기와 양자'].sort());
+  const contest = detectExamSubject('제3회 한국 중학 생 물리 경시 대회\n문제지', catalog, 1);
+  assert.equal(contest.label, '물리학');
+  assert.deepEqual(contest.subjectKeys, ['중학교|과학']);
+  assert.equal(detectExamSubject('물리대회에 참가한 학생의 대화', catalog, 1), undefined);
+});
+
 test('separate 화학 heading words survive boundary checks and stay in related high-school courses', () => {
   for (const header of [
     '2022학년도 대학수학능력시험 6월 모의평가 문제지\n과학탐구 영역 화학 I 3',

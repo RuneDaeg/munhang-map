@@ -25,14 +25,18 @@ function questionSnapshot(value, fileName) {
   if (hwpx) {
     question.sourceFormat = 'hwpx'; question.sourceFingerprint = value.sourceFingerprint;
     if ((value.questionCaptures !== undefined && (!Array.isArray(value.questionCaptures) || value.questionCaptures.length)) || (value.visualChoices !== undefined && (!Array.isArray(value.visualChoices) || value.visualChoices.length))) throw new Error('HWPX 삽입 그림은 원본 페이지 캡처로 저장할 수 없습니다.');
-    for (const field of ['sourceImages', 'explanationImages']) if (value[field] !== undefined) {
-      if (!Array.isArray(value[field]) || value[field].length > 40) throw new Error('HWPX 삽입 그림 목록이 올바르지 않습니다.');
+  }
+  const imageFields = hwpx ? ['sourceImages', 'explanationImages'] : ['sourceImages'];
+  const format = hwpx ? 'HWPX' : 'PDF';
+  for (const field of imageFields) {
+    if (value[field] !== undefined) {
+      if (!Array.isArray(value[field]) || value[field].length > 40) throw new Error(`${format} 삽입 그림 목록이 올바르지 않습니다.`);
       let total = 0;
       const seen = new Set();
       question[field] = value[field].map(image => {
         if (!image || typeof image.id !== 'string' || !/^[A-Za-z0-9_.-]{1,100}$/.test(image.id) || image.id === '.' || image.id === '..' || seen.has(image.id)
-          || typeof image.image !== 'string' || image.image.length > 15000000 || !/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(image.image) || image.image.slice(image.image.indexOf(',') + 1).length % 4) throw new Error('HWPX 삽입 그림 정보가 올바르지 않습니다.');
-        total += image.image.length; if (total > 40000000) throw new Error('HWPX 삽입 그림은 문항당 40MB 이하로 저장해 주세요.');
+          || typeof image.image !== 'string' || image.image.length > 15000000 || !/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(image.image) || image.image.slice(image.image.indexOf(',') + 1).length % 4) throw new Error(`${format} 삽입 그림 정보가 올바르지 않습니다.`);
+        total += image.image.length; if (total > 40000000) throw new Error(`${format} 삽입 그림은 문항당 40MB 이하로 저장해 주세요.`);
         seen.add(image.id);
         return { id: image.id, image: image.image, ...(typeof image.label === 'string' ? { label: image.label.slice(0, 200) } : {}) };
       });
@@ -86,7 +90,7 @@ function questionSnapshot(value, fileName) {
     if(!Array.isArray(value.visualChoices)||value.visualChoices.length>20) throw new Error('그림 선택지 목록이 올바르지 않습니다.');
     question.visualChoices=value.visualChoices.map(choice=>{
       if(typeof choice?.label!=='string'||!/^[①②③④⑤]$/.test(choice.label)) throw new Error('그림 선택지 번호가 올바르지 않습니다.');
-      const checked=questionSnapshot({...value,visualChoices:undefined,questionCaptures:[choice]},fileName).questionCaptures[0];
+      const checked=questionSnapshot({...value,sourceImages:undefined,visualChoices:undefined,questionCaptures:[choice]},fileName).questionCaptures[0];
       return {...checked,label:choice.label};
     });
   }

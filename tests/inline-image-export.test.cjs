@@ -42,13 +42,38 @@ for (const format of formats) {
     }
   });
 
-  test(`${format.name}: PDF and legacy text keep marker-looking prose literal in paragraphs and table cells`, () => {
+  test(`${format.name}: PDFs without source images keep marker-looking prose literal in paragraphs and table cells`, () => {
     for (const sourceFormat of ['pdf', undefined]) {
       const q = { number: 9, text: '그림 표기 [삽입 그림: diagram]\n:::table\n| 자료 | 설명 |\n| [삽입 그림: other] | 그대로 |\n:::', standardCode: '', standard: '', domain: '', sourceFormat };
       const xml = unzip(format.create([q])).get(format.xml).toString();
       assert.match(xml, /\[삽입 그림: diagram\]/);
       assert.match(xml, /\[삽입 그림: other\]/);
       assert.equal(xml.split(format.marker).length - 1, 0);
+    }
+  });
+
+  test(`${format.name}: a PDF's cropped picture stays inside its table cell, apart from the full capture`, () => {
+    const crop = createCanvas(16, 12).toDataURL('image/png');
+    for (const sourceFormat of ['pdf', undefined]) {
+      const q = {
+        number: 6, sourceFormat, standardCode: '[검증]', standard: '실험 결과를 해석한다.', domain: '물리학',
+        text: '자료의 결과를 읽으시오.\n:::table\n| 자료 | 결과 |\n| 셀 앞 [삽입 그림: fig1] 셀 뒤 | 증가 |\n:::\n① 감소',
+        sourceImages: [source('fig1', crop)], questionCaptures: [{ page: 1, box: [0, 0, 1, 1], image }],
+      };
+      const files = unzip(format.create([q])), xml = files.get(format.xml).toString();
+      const ref = format.name === 'DOCX' ? /r:embed="rIdImage([^"]+)"/g : /binaryItemIDRef="([^"]+)"/g;
+      const cells = format.name === 'DOCX' ? /<w:tc>[^]*?<\/w:tc>/g : /<hp:tc\b[^]*?<\/hp:tc>/g;
+      const cell = [...xml.matchAll(cells)].map(match => match[0]).find(value => value.includes('셀 앞'));
+      assert.ok(cell && cell.indexOf('셀 앞') < cell.indexOf(format.marker) && cell.indexOf(format.marker) < cell.indexOf('셀 뒤'));
+      const embedded = [...xml.matchAll(ref)].map(match => match[1]);
+      assert.equal(embedded.length, 2);
+      assert.notEqual(embedded[0], embedded[1]);
+      assert.deepEqual(files.get(format.media + 'question' + embedded[0].slice(5) + '.png'), Buffer.from(crop.split(',')[1], 'base64'));
+      assert.deepEqual(files.get(format.media + 'question' + embedded[1].slice(5) + '.png'), png);
+      assert.ok(xml.indexOf('① 감소') < xml.indexOf('문항 전체 원문 캡처') && xml.indexOf('문항 전체 원문 캡처') < xml.lastIndexOf(format.marker));
+      assert.doesNotMatch(xml, /\[삽입 그림:|삽입 위치 미확인/);
+      assert.throws(() => format.create([{ ...q, sourceImages: [source('other', crop)] }]), /6번 문항: 삽입 그림 fig1/);
+      assert.throws(() => format.create([{ ...q, sourceImages: [] }]), /6번 문항: 삽입 그림 fig1/);
     }
   });
 

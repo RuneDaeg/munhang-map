@@ -90,3 +90,7 @@ pnpm local:release
 ## 라이선스
 
 문항맵 자체 코드는 MIT입니다([LICENSE](./LICENSE)). 제3자 자료 고지는 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)에 있으며 두 파일 모두 배포 ZIP에 포함됩니다. 새 제3자 자료를 넣으면 고지도 함께 추가하세요.
+
+## 도름스 공개 출처
+
+문항맵(Munhang-map)의 도름스 제작·권리자 표기는 Rune입니다. 제작자의 이용 안내와 출처 표기 문구는 [이용·보호 안내](./public/usage.html)와 [도름스 원본 앱 페이지](https://dorms.school/apps/adf5bd62-4678-4343-b55d-3e70e02e3b1a)에 있습니다. 공개 소스코드에는 MIT 라이선스가 적용되며, 시험지와 제3자 자료에는 각각의 이용 조건이 적용됩니다.

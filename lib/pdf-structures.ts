@@ -2,7 +2,8 @@ import type { CaptureBox, PageText } from './pdf-layout';
 import { tableCellOwners, type TableSpan } from './table-spans';
 import { questionTextFromBlocks } from './question-content';
 import { detectChoicePanels, detectDialogue } from './pdf-reading-order';
-import { styledItemText, detectRangeBrackets } from './pdf-source-formatting';
+import { joinPdfRow, styledItemText, detectRangeBrackets } from './pdf-source-formatting';
+import { regionFigures } from './pdf-inline-figures';
 import { detectPdfTimelines } from './pdf-timeline';
 
 export type Rule = { x1: number; y1: number; x2: number; y2: number };
@@ -163,7 +164,7 @@ function rowsOf(items: PageText[]) {
 }
 const textOf = (items: PageText[]) =>
   rowsOf(items)
-    .map((row) => row.map(styledItemText).join(' '))
+    .map((row) => joinPdfRow(row, styledItemText))
     .join('\n');
 
 // Cell source is a single Markdown row. Only a new, visibly separate bullet
@@ -204,6 +205,44 @@ const inside = (item: PageText, area: Area, pad = 0) =>
   item.x + item.width / 2 <= area.x + area.width + pad &&
   item.y + item.height / 2 >= area.y - pad &&
   item.y + item.height / 2 <= area.y + area.height + pad;
+
+/** A PDF may paint a graph as an image and place its vertex/axis labels as
+ * separate text on top. Keep that text together at its original position. */
+function collectFigureLabels(items: PageText[], images: Area[], bounds: Area, blocks: PdfStructure[], marker?: (image: Area, label: string, labels: PageText[]) => string | undefined) {
+  if (!images.length) return items;
+  const prose = items.map(i => i.text).join(' ');
+  if (!/그래프|삼각형|사각형|꼭짓점/.test(prose) || /(?:^|\s)표(?:에서|에는|의|를|는|와)/u.test(prose)) return items;
+  let remaining = items;
+  for (const image of images) {
+    const overlaps = (a: Area) => a.x < image.x + image.width && image.x < a.x + a.width &&
+      a.y < image.y + image.height && image.y < a.y + a.height;
+    if (image.x < bounds.x - 2 || image.y < bounds.y - 2 ||
+      image.x + image.width > bounds.x + bounds.width + 2 || image.y + image.height > bounds.y + bounds.height + 2 ||
+      blocks.some(overlaps) || images.some(other => other !== image && overlaps(other))) continue;
+    const labels = remaining.filter(i => inside(i, image, i.height * .8));
+    if (labels.length < 3) continue;
+    const plain = labels.map(i => i.text.replace(/\\(?:mathrm|mathit)\{([A-Za-z]+)\}/g, '$1').replace(/\$/g, ''));
+    const other = remaining.filter(i => !labels.includes(i));
+    const referenced = other.map(i => i.text).join(' ');
+    const vertices = plain.every(s => /^[A-Z]$/.test(s) && referenced.includes(s)) &&
+      new Set(plain).size === plain.length && /삼각형|사각형|꼭짓점/.test(referenced);
+    const axes = ['x','y','O'].every(s => plain.includes(s)) &&
+      plain.every(s => /^(?:[A-Za-z]|[−-]?\d+(?:\.\d+)?|[xy]=[^\s가-힣]+|\\frac\{[0-9]+\}\{[a-z]\})$/.test(s));
+    if (!vertices && !axes) continue;
+    // Vertices may sit just outside the corners of an image. Require their
+    // footprint to span both dimensions, and leave adjacent prose/choices alone.
+    const xs = labels.map(i => i.x + i.width / 2), ys = labels.map(i => i.y + i.height / 2);
+    if (Math.max(...xs) - Math.min(...xs) < image.width * .35 || Math.max(...ys) - Math.min(...ys) < image.height * .35 ||
+      other.some(i => i.y < image.y + image.height && i.y + i.height > image.y)) continue;
+    const rows = rowsOf(labels);
+    if (rows.length > 1 && rows[0].length > 1 && rows.every(row => row.length === rows[0].length &&
+      row.every((label, n) => Math.abs(label.x - rows[0][n].x) < label.height * .5))) continue;
+    const label = rows.map(row => row.map(styledItemText).join(', ')).join(' / ');
+    const text = marker?.(image, label, labels) ?? '[그림: ' + label + ']';
+    remaining = [...other, { ...image, height: labels[0].height, text }];
+  }
+  return remaining;
+}
 const unique = (values: number[]) =>
   values.sort((a, b) => a - b).filter((v, i, a) => !i || v - a[i - 1] > 2);
 function covered(lines: Rule[], y: number, left: number, right: number) {
@@ -298,6 +337,7 @@ export function detectPdfStructures(
   items: PageText[],
   rules: Rule[],
   imageAreas: Area[] = [],
+  cellMarker?: (image: Area, label: string) => string | undefined,
 ): PdfStructure[] {
   const vertical = rules.filter((r) => r.x2 - r.x1 < 1 && r.y2 - r.y1 > 10);
   const groups: Rule[][] = [];
@@ -405,11 +445,12 @@ export function detectPdfStructures(
         const owner = owners[r][c];
         if (value.trim() || owner.row !== r || owner.column !== c) return;
         const cell = { x: grid.xs[c], y: ys[r], width: grid.xs[c + owner.colSpan] - grid.xs[c], height: ys[r + owner.rowSpan] - ys[r] };
-        if (imageAreas.some(image => image.width > 5 && image.height > 5 &&
+        const matching = imageAreas.filter(image => image.width > 5 && image.height > 5 &&
           image.width <= cell.width * 1.08 && image.height <= cell.height * 1.08 &&
           image.x + image.width / 2 >= cell.x && image.x + image.width / 2 <= cell.x + cell.width &&
           image.y + image.height / 2 >= cell.y && image.y + image.height / 2 <= cell.y + cell.height &&
-          image.width * image.height >= cell.width * cell.height * .1)) row[c] = '[그림: 원문 캡처 참조]';
+          image.width * image.height >= cell.width * cell.height * .1);
+        if (matching.length) row[c] = (matching.length === 1 && cellMarker?.(matching[0], '표 안의 그림')) || '[그림: 원문 캡처 참조]';
       }));
       if (rows.flat().filter(Boolean).length >= (xs.length === 2 ? 2 : 4)) {
         // Choice numbers may be printed just outside the grid, one per data row.
@@ -474,7 +515,9 @@ export function detectPdfStructures(
       const symbol = (content.length === 1 && (/^[A-Za-z㉠-㉻ⓐ-ⓩ]$/.test(symbolText) || symbolMath)) || parenthesizedLabel
         ? content[0] : undefined;
       const boxedSymbol = symbol && area.width < symbol.height * 28 && area.height < symbol.height * 1.6 &&
-        items.some(i => !inside(i, area) && (i.text.length > 1 || /^[◦•∙]$/.test(i.text)) &&
+        items.some(i => !inside(i, area) && (i.text.length > 1 || /^[◦•∙]$/.test(i.text) ||
+          (parenthesizedLabel && i.text === '=' && i.x + i.width <= area.x + 1 &&
+           area.x - i.x - i.width < symbol.height * .55)) &&
           ((Math.abs(i.y + i.height - symbol.y - symbol.height) < symbol.height * .6 &&
             Math.min(Math.abs(i.x + i.width - area.x), Math.abs(i.x - area.x - area.width)) < symbol.height * 2.5) ||
            (area.width > symbol.height * 6 && i.y + i.height <= area.y &&
@@ -644,6 +687,7 @@ export function structureQuestionRegion(
   height: number,
   imageStructures: PdfStructure[] = [],
   imageAreas: Area[] = [],
+  capture?: {page: number; choiceBoxes: CaptureBox[]},
 ) {
   const area = {
     x: box[0] * width,
@@ -652,7 +696,9 @@ export function structureQuestionRegion(
     height: box[3] * height,
   };
   const selected = items.filter((i) => inside(i, area));
-  const detected = detectPdfStructures(selected, rules, imageAreas);
+  const inline = capture && regionFigures(imageAreas, area, width, height, capture.page, capture.choiceBoxes);
+  const images = inline?.images ?? imageAreas;
+  const detected = detectPdfStructures(selected, rules, images, inline?.marker);
   const structures = detected.filter(
     (s) =>
       s.x >= area.x - 2 &&
@@ -678,6 +724,16 @@ export function structureQuestionRegion(
   const accepted = structures.filter(
     (s) => questionTextFromBlocks([s]) !== undefined,
   );
+  if (inline) {
+    const diagrams: PdfStructure[] = [];
+    collectFigureLabels(selected, images, area, accepted, (image,label,labels) => {
+      const inlineContent = inline.marker(image, label, labels);
+      if (inlineContent) diagrams.push({...image, kind:'box', text:'', title:'', rows:[], header:false,
+        sourceItems:labels, inlineContent});
+      return inlineContent;
+    });
+    accepted.push(...diagrams, ...inline.freestanding(selected, accepted));
+  }
   const contains = (parent: Area, child: Area) =>
     child.x >= parent.x - 1 &&
     child.y >= parent.y - 1 &&
@@ -724,7 +780,8 @@ export function structureQuestionRegion(
             textOf(content.filter((i) => inside(i, s)))) + (s.afterText ? `\n${s.afterText}` : ''),
         };
       });
-    const outside = content.filter((i) => !children.some((s) => owns(s, i)));
+    const free = content.filter((i) => !children.some((s) => owns(s, i)));
+    const outside = !inline && depth === 0 ? collectFigureLabels(free, images, area, accepted) : free;
     const inlineRowOrder = new Map<PageText[], number>();
     const outsideRows = parallelProseRows(rowsOf(outside)).flatMap(row=>{
       const small=children.filter(s=>s.inline && row.some(i=>i.y+i.height/2>=s.y && i.y+i.height/2<=s.y+s.height));
@@ -792,7 +849,7 @@ export function structureQuestionRegion(
     for (const child of [...children].sort((a,b)=>b.y-a.y || b.x-a.x)) {
       const at = events.findIndex(
         (e) =>
-          e.text.startsWith(':::') &&
+          (e.text.startsWith(':::') || (e.text.startsWith('[삽입 그림:') && e.text === child.inlineContent)) &&
           Math.abs(e.x - child.x) < 1 &&
           Math.abs(e.y - child.y) < 1,
       );
@@ -826,15 +883,27 @@ export function structureQuestionRegion(
         events.splice(last + 1, 0, e);
       }
     }
-    return events.map((e, index) => `${index && e.orderY !== undefined &&
-      events[index - 1].orderY === e.orderY && !e.text.includes(':::') &&
-      !events[index - 1].text.includes(':::') ? ' ' : index ? '\n' : ''}${e.text}`).join('');
+    return events.map((e, index) => {
+      const previous = events[index - 1];
+      if (!previous) return e.text;
+      // A lone sentence ending can wrap to the left margin of a justified
+      // Korean paragraph. Keep labels and short or indented lines separate.
+      if (/^다\s*\.$/u.test(e.text) && /[가-힣]{2,}$/u.test(previous.text)
+        && !previous.text.includes(':::') && previous.width >= area.width * .8
+        && Math.abs(area.x + area.width - previous.x - previous.width) < e.height * 2
+        && Math.abs(previous.x - e.x) <= e.height && e.width < e.height * 2
+        && e.y > previous.y + e.height * .7 && e.y < previous.y + e.height * 2.5) {
+        return '다.';
+      }
+      const inline = e.orderY !== undefined && previous.orderY === e.orderY &&
+        !e.text.includes(':::') && !previous.text.includes(':::');
+      return (inline ? ' ' : '\n') + e.text;
+    }).join('');
   }
+  const text = serialize(selected, accepted.filter(s => !parents.get(s)));
   return {
-    text: serialize(
-      selected,
-      accepted.filter((s) => !parents.get(s)),
-    ),
+    text,
+    figures: [...inline?.figures.values() ?? []].filter(f => text.includes('[삽입 그림: ' + f.id + ']')),
     structures: accepted,
     warnings: detected.some(s=>!structures.includes(s) &&
       s.y>=area.y-2 && s.y+s.height<=area.y+area.height+2 &&

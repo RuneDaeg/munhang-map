@@ -9,14 +9,14 @@ export type ReviewWorkspace = {
 };
 
 function sameRegion(current: AnalyzedQuestion, source: AnalyzedQuestion) {
-  return current.questionCaptures === source.questionCaptures &&
+  return current.questionCaptures === source.questionCaptures && current.sourceImages === source.sourceImages &&
     current.sourcePageImage === source.sourcePageImage && current.type === source.type &&
     current.captureWarning === source.captureWarning && current.sharedPassage === source.sharedPassage;
 }
 
 function applyResponse(current: AnalyzedQuestion, { source, question }: RecognitionUpdate) {
   const mappingEdited = current.standardCode !== source.standardCode ||
-    current.selectedSubjectKey !== source.selectedSubjectKey || current.mappingReason !== source.mappingReason ||
+    current.selectedSubjectKey !== source.selectedSubjectKey || current.manualStandardCode !== source.manualStandardCode || current.mappingReason !== source.mappingReason ||
     current.standardCandidates !== source.standardCandidates;
   return {
     ...question,
@@ -26,7 +26,7 @@ function applyResponse(current: AnalyzedQuestion, { source, question }: Recognit
       standardCode: current.standardCode, standard: current.standard, domain: current.domain,
       confidence: current.confidence, mappingArea: current.mappingArea, mappingReason: current.mappingReason,
       standardCandidates: current.standardCandidates, subjectCandidates: current.subjectCandidates,
-      selectedSubjectKey: current.selectedSubjectKey,
+      selectedSubjectKey: current.selectedSubjectKey, manualStandardCode: current.manualStandardCode,
     }),
   };
 }

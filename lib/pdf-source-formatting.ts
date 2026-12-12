@@ -15,6 +15,7 @@ type Item = {
   width: number;
   height: number;
   baseline?: number;
+  continuationOfX?: number;
   fontName?: string;
   equation?: boolean;
   bold?: boolean;
@@ -226,11 +227,18 @@ function openUnderlines(rules: Rule[]) {
   });
 }
 
-function coversUnderline(item: Item, rule: Rule, baseline = item.baseline ?? item.y + item.height) {
+function atUnderlineHeight(item: Item, rule: Rule, baseline = item.baseline ?? item.y + item.height) {
   const dy = rule.y1 - baseline;
-  const overlap = Math.min(item.x + item.width, rule.x2) - Math.max(item.x, rule.x1);
   // Some writers position a rule below the descender, roughly one third of an em.
-  return dy >= -0.02 * item.height && dy <= 0.36 * item.height && overlap >= item.width * 0.85;
+  return dy >= -0.02 * item.height && dy <= 0.36 * item.height;
+}
+
+function coveredWidth(item: Item, rule: Rule) {
+  return Math.min(item.x + item.width, rule.x2) - Math.max(item.x, rule.x1);
+}
+
+function coversUnderline(item: Item, rule: Rule, baseline = item.baseline ?? item.y + item.height) {
+  return atUnderlineHeight(item, rule, baseline) && coveredWidth(item, rule) >= item.width * 0.85;
 }
 
 /** Attach metadata to raw-text items. Serialization, not geometry matching, emits tags. */
@@ -272,8 +280,7 @@ export function inferPdfTextStyles<T extends Item>(
       ...(underline ? { underline: true } : {}),
     };
     if (underline || item.underline) return [styled];
-    const partial = underlines.filter(r => coversUnderline({ ...item, width: 0 }, r) &&
-      r.x2 > item.x && r.x1 < item.x + item.width);
+    const partial = underlines.filter(r => atUnderlineHeight(item, r, baseline) && coveredWidth(item, r) > 0);
     if (!partial.length) return [styled];
     // PDF text runs often contain both the underlined word and its unmarked
     // particle/sentence. Split only with verified glyph advances from the same
@@ -307,10 +314,36 @@ export function inferPdfTextStyles<T extends Item>(
   });
 }
 
-/** Underline a complete formula only when it continues a proven prose underline. */
+/** Authors sometimes lower a whole sentence's underline to clear an inline
+ * fraction. Require the printed line to fit the fraction bottom AND both
+ * ends of a continuous phrase on its baseline, including actual prose. */
+function loweredPhraseUnderlines<T extends Item>(items: T[], rules: Rule[]) {
+  const marked = new Set<T>();
+  for (const formula of items) {
+    const ink = formula.sourceBounds;
+    if (!formula.equation || !ink || ink.height < formula.height * 1.4) continue;
+    const baseline = formula.baseline ?? formula.y + formula.height;
+    for (const rule of rules) {
+      if (rule.y1 - baseline <= formula.height * .36 || !coversUnderline(formula, rule, ink.y + ink.height)) continue;
+      const phrase = items.filter(item => Math.abs((item.baseline ?? item.y + item.height) - baseline) <= formula.height * .35
+        && coveredWidth(item, rule) >= item.width * .85).sort((a, b) => a.x - b.x);
+      if (!phrase.some(item => !item.equation && /\p{L}/u.test(item.text))) continue;
+      const last = phrase[phrase.length - 1];
+      if (Math.abs(phrase[0].x - rule.x1) > formula.height * .25
+        || Math.abs(last.x + last.width - rule.x2) > formula.height * .25
+        || phrase.some((item, n) => n > 0 && item.x - (phrase[n-1].x + phrase[n-1].width) > formula.height * 1.3)) continue;
+      for (const item of phrase) marked.add(item);
+    }
+  }
+  return marked;
+}
+
+/** Underline a complete formula only with evidence that the line belongs to prose. */
 export function inferPdfMathUnderlines<T extends Item>(items: T[], rules: Rule[]): T[] {
   const underlines = openUnderlines(rules);
+  const lowered = loweredPhraseUnderlines(items, underlines);
   return items.map((item) => {
+    if (lowered.has(item)) return { ...item, underline: true };
     if (!item.equation) return item;
     const bounds = item.sourceBounds ?? item;
     const bottom = bounds.y + bounds.height;
@@ -328,6 +361,16 @@ export function inferPdfMathUnderlines<T extends Item>(items: T[], rules: Rule[]
 /** Preserve exact item text; expose a serializer that does not contaminate marker matching. */
 export function styledItemText(item: Item) {
   return `${item.bold ? '<b>' : ''}${item.underline ? '<u>' : ''}${item.text}${item.underline ? '</u>' : ''}${item.bold ? '</b>' : ''}`;
+}
+
+/** Honor PDF word continuity only while both original neighbouring runs are in this row.
+ * Subsets such as table cells and displaced formula annotations keep their own boundaries. */
+export function joinPdfRow(items: Item[], format: (item: Item) => string = item => item.text) {
+  return items.map((item, index) => {
+    const previous = items[index - 1];
+    const joined = previous && item.continuationOfX === previous.x && !previous.text.includes('$') && !item.text.includes('$');
+    return (index && !joined ? ' ' : '') + format(item);
+  }).join('');
 }
 
 /** A split bracket around [A]/[B] is a named range, not a glyph in the paragraph. */
@@ -425,10 +468,7 @@ export function detectRangeBrackets<T extends Item>(items: T[], rules: Rule[]) {
       title: label.text,
       text: rows
         .map((row) =>
-          row
-            .sort((a, b) => a.x - b.x)
-            .map(styledItemText)
-            .join(' '),
+          joinPdfRow(row.sort((a, b) => a.x - b.x), styledItemText),
         )
         .join('\n'),
       rows: [],

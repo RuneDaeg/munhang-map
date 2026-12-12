@@ -13,6 +13,7 @@ type Run = PageText & {
   // Literal text with only source-verified font commands. Keep it separate from
   // reconstructed latex so atom geometry and index ownership remain unchanged.
   sourceMathLatex?: string;
+  bracketAssembly?: boolean;
 };
 type MathWarning = {
   kind: string;
@@ -39,6 +40,8 @@ export function reconstructMathRuns(input: PageText[], rules: Rule[] = []) {
   const bar = (r: Run) => r.mathRole === 'fractionBar';
   const radical = (r: Run) => r.mathRole === 'radical';
   const active = () => items.filter((r) => !removed.has(r.id));
+  const printedVariables = new Set(items.filter(r => r.equation && /^[A-Za-z]$/.test(r.text) &&
+    r.sourceMathLatex === `\\mathit{${r.text}}`).map(r => r.text));
   const across = (a: Run, b: Run) =>
     rules.some(
       (r) =>
@@ -52,6 +55,8 @@ export function reconstructMathRuns(input: PageText[], rules: Rule[] = []) {
     s.replace(/[\u005c$%#&_{}]/g, (c) =>
       c === '\\' ? '\\backslash{}' : `\\${c}`,
     );
+  const joinMath = (left: string, right: string) =>
+    left + (/\\[A-Za-z]+$/.test(left) && /^[A-Za-z]/.test(right) ? ' ' : '') + right;
   const expr = (r: Run): string => r.latex ?? r.sourceMathLatex ?? (/^[\u2160-\u217f]+$/u.test(r.text)
     ? `\\mathrm{${r.text.normalize('NFKC')}}`
     : /[가-힣]/u.test(r.text)
@@ -66,7 +71,7 @@ export function reconstructMathRuns(input: PageText[], rules: Rule[] = []) {
         (r, i, a) =>
           `${i && r.x - right(a[i - 1]) > Math.min(r.height, a[i - 1].height) * 0.26 ? ' ' : ''}${expr(r)}`,
       )
-      .join('');
+      .reduce(joinMath, '');
   const fold = (
     target: Run,
     members: Run[],
@@ -237,19 +242,41 @@ export function reconstructMathRuns(input: PageText[], rules: Rule[] = []) {
     }
   }
 
+  // A separately painted hat or dot is an accent only when a single math
+  // atom sits immediately below its center. Retain the atom's advance for
+  // following scripts, and the union of the ink bounds for the PDF crop.
+  for (const mark of items.filter(r => r.equation && /^(?:ˆ|˙|\u0302|\u0307)$/u.test(r.text))) {
+    const h = mark.height, center = mark.x + mark.width / 2;
+    const bases = active().filter(r => r.equation && /^[A-Za-z\u0370-\u03ff]$/u.test(r.text) &&
+      r.height >= h * .8 && r.height <= h * 1.25 &&
+      baseOf(r) - baseOf(mark) > h * .16 && baseOf(r) - baseOf(mark) < h * .65 &&
+      Math.abs(r.x + r.width / 2 - center) <= h * .22 &&
+      !across(mark, r));
+    if (bases.length !== 1) continue;
+    const base = bases[0], { x, width } = base;
+    const command = mark.text === 'ˆ' || mark.text === '\u0302' ? 'hat' : 'dot';
+    const latex = `\\${command}{${expr(base)}}`;
+    fold(base, [mark], latex, baseOf(base), base.height);
+    base.x = x;
+    base.width = width;
+    events.push({ kind: 'operatorAccent', sourceIds: base.sourceIds, latex });
+  }
+
   // A segment accent has contiguous capitals below it and no math numerator.
+  // A tight short overbar also marks a single Greek variable (e.g. nu-bar).
   // Prose punctuation on the preceding line cannot become a numerator.
   for (const line of active().filter((r) => bar(r) && !roofs.has(r.id))) {
     const h = line.height;
     const contained = active().filter((r) => r.id !== line.id &&
       r.x >= line.x - h * 0.1 && right(r) <= right(line) + h * 0.1 && !across(line, r));
-    const letters = contained.filter((r) => r.equation && /^[A-Z]+$/.test(r.text) &&
+    const letters = contained.filter((r) => r.equation && /^(?:[A-Z]+|[\u0370-\u03ff])$/u.test(r.text) &&
       Math.abs(r.height - h) < h * 0.2 &&
       baseOf(r) - baseOf(line) >= h * 0.18 && baseOf(r) - baseOf(line) <= h * 0.5);
     const numerator = contained.some((r) => r.equation && !bar(r) &&
       baseOf(r) - baseOf(line) >= -h * 1.6 && baseOf(r) - baseOf(line) <= -h * 0.55);
     if (!letters.length || numerator) continue;
     letters.sort((a,b) => a.x-b.x);
+    if (letters.length > 1 && letters.some(r => /[\u0370-\u03ff]/u.test(r.text))) continue;
     const italicSingle = letters.length === 1 && /^[A-Z]$/.test(letters[0].text) &&
       /^\\mathit\{[A-Z]\}$/.test(letters[0].sourceMathLatex ?? '');
     // Slanted statistical variables can have a short advance but a wider
@@ -523,7 +550,14 @@ export function reconstructMathRuns(input: PageText[], rules: Rule[] = []) {
     const s1 = sup.filter((r) => !removed.has(r.id)),
       s2 = sub.filter((r) => !removed.has(r.id));
     const scriptWords = (group: Run[]) => group.sort((a, b) => a.x - b.x).map(expr).join('');
-    const latex = `${expr(base)}${s1.length ? `^{${scriptWords(s1)}}` : ''}${s2.length ? `_{${scriptWords(s2)}}` : ''}`;
+    // A font run can span two independent italic variables. Giving the font
+    // wrapper a power would group both factors as the base in MathML/Word.
+    const letters = base.text;
+    const product = !base.latex && /^[A-Za-z]{2}$/.test(letters) &&
+      base.sourceMathLatex === `\\mathit{${letters}}` && s1.length === 1 &&
+      /^\d+$/.test(s1[0].text) && !s2.length && printedVariables.has(letters[0]) && printedVariables.has(letters[1]);
+    const scriptedBase = product ? `\\mathit{${letters[0]}}\\mathit{${letters[1]}}` : expr(base);
+    const latex = `${scriptedBase}${s1.length ? `^{${scriptWords(s1)}}` : ''}${s2.length ? `_{${scriptWords(s2)}}` : ''}`;
     fold(base, eligible, latex, baseOf(base), base.height);
     const occupied = rightScriptSlots.get(base.id);
     rightScriptSlots.set(base.id, {
@@ -535,6 +569,41 @@ export function reconstructMathRuns(input: PageText[], rules: Rule[] = []) {
   };
   attachScripts();
   attachScripts(true);
+
+  // A measurement may switch to a body font for upright unit letters and
+  // back to the equation font for the slash and raised power. Reassemble only
+  // recognized unit symbols, anchored to a printed numeric value on the left.
+  const unitSymbol = /^(?:da|[YZEPTGMkhdcmµμnpfazy])?(?:m|s|g|A|K|mol|Hz|N|Pa|J|W|C|V|F|Ω|T|H|l|L)$/u;
+  for (const end of active()) {
+    const power = end.latex?.match(/^\\mathrm\{([A-Za-zµμΩ]+)\}(\^\{[−-]?\d+\})$/u);
+    if (!power || !end.sourceFontName || /italic|oblique/i.test(end.sourceFontName)) continue;
+    const prefix: Run[] = [];
+    let cursor = end;
+    for (;;) {
+      const previous = active().filter(r => r.x < cursor.x &&
+        Math.abs(baseOf(r) - baseOf(end)) < end.height * .14 &&
+        Math.abs(r.height - end.height) < end.height * .15 &&
+        cursor.x - right(r) >= -end.height * .15 && cursor.x - right(r) <= end.height * .38 &&
+        !across(r, cursor) && sameScriptContainer(r, cursor))
+        .sort((a,b) => b.x - a.x)[0];
+      if (!previous) break;
+      if (/^\d+(?:[.,]\d+)?$/.test(previous.text)) {
+        if (!prefix.length) break;
+        const symbols = (prefix.map(r => r.text).join('') + power[1]).split('/');
+        if (symbols.length > 2 || !symbols.every(unit => unitSymbol.test(unit))) break;
+        // Keep the exponent on the denominator of a quotient such as g/cm³.
+        const latex = (previous.equation ? '\\,' : '') + symbols.map(unit => `\\mathrm{${unit}}`).join('/') + power[2];
+        fold(end, prefix, latex, baseOf(end), end.height);
+        events.push({ kind: 'measurementUnit', sourceIds: end.sourceIds, latex });
+        break;
+      }
+      const upright = !previous.equation && previous.sourceFontName &&
+        !/italic|oblique/i.test(previous.sourceFontName) && /^[A-Za-zµμΩ]+$/u.test(previous.text);
+      if ((!upright && previous.text !== '/') || cursor.x - right(previous) > end.height * .18) break;
+      prefix.unshift(previous);
+      cursor = previous;
+    }
+  }
 
   const reduceRadicals = () => {
   for (const root of items.filter(radical)) {
@@ -654,12 +723,38 @@ export function reconstructMathRuns(input: PageText[], rules: Rule[] = []) {
     events.push({ kind: 'vectorAccent', sourceIds: base.sourceIds, latex });
   }
 
+  // A tall square bracket may have separate corner and extender glyphs. Only
+  // consume an aligned column between matching corners; a standalone vertical
+  // stroke must remain available for an absolute value or another expression.
+  for (const top of active().filter(r => r.equation && (r.text === '⎡' || r.text === '⎤'))) {
+    const left = top.text === '⎡', h = top.height;
+    const column = active().filter(r => r !== top && r.equation &&
+      Math.abs(r.x - top.x) < h * .1 && Math.abs(r.width - top.width) < h * .22 &&
+      baseOf(r) > baseOf(top) && baseOf(r) - baseOf(top) <= h * 8)
+      .sort((a,b) => baseOf(a) - baseOf(b));
+    const end = column.findIndex(r => r.text === (left ? '⎣' : '⎦'));
+    if (end < 1) continue;
+    const parts = column.slice(0, end + 1), bottom = parts[end];
+    if (Math.abs(bottom.height - h) > h * .15 ||
+      parts.slice(0, -1).some(r => left ? !/^[⎢|]$/.test(r.text) : r.text !== '⎥') ||
+      parts.some((r,i) => baseOf(r) - baseOf(i ? parts[i-1] : top) > Math.max(h, r.height) * 1.4)) continue;
+    const latex = left ? '[' : ']';
+    fold(top, parts, latex, (baseOf(top) + baseOf(bottom)) / 2, h);
+    top.bracketAssembly = true;
+    events.push({kind: 'stackedBracket', sourceIds: top.sourceIds, latex});
+  }
+
   // Tall delimiters have stretched glyph metrics that are not the baseline of
   // their contents. Pair them first, then retain the contents' baseline; a
   // raised atom beside the original closing glyph is an outer power.
   const opening: Record<string,string> = {')':'(',']':'[','}':'{','|':'|'};
-  for (const close of active().filter((r)=>opening[r.text]).sort((a,b)=>a.x-b.x)) {
-    const open = active().filter((r)=>r.text===opening[close.text] && r.x<close.x &&
+  const closingRuns = active().filter(r => opening[r.text] ||
+    (r.equation && /^[)\]]\s*=\s*\S/.test(r.text) && expr(r).startsWith(r.text[0])));
+  for (const close of closingRuns.sort((a,b)=>a.x-b.x)) {
+    // Some producers paint the close, equals and RHS as a single glyph run.
+    const closingGlyph = close.text[0];
+    const hasRightHandSide = close.text !== closingGlyph;
+    const open = active().filter((r)=>r.text===opening[closingGlyph] && r.x<close.x &&
       Math.abs(r.height-close.height)<close.height*0.18 &&
       Math.abs(baseOf(r)-baseOf(close))<close.height*0.18 && !across(r,close))
       .sort((a,b)=>b.x-a.x)[0];
@@ -669,31 +764,62 @@ export function reconstructMathRuns(input: PageText[], rules: Rule[] = []) {
       r.x>=right(open)-glyphHeight*0.12 && right(r)<=close.x+glyphHeight*0.12 &&
       baseOf(r)>Math.min(open.y,close.y)-glyphHeight*0.1 &&
       r.y<Math.max(baseOf(open),baseOf(close))+glyphHeight*0.2);
-    if (!inside.length || inside.some((r)=>!r.equation || bar(r) || radical(r) || /[⎧⎨⎩⎪]/.test(r.text))) continue;
+    if (!inside.length || inside.some(r => bar(r) || radical(r) || /[⎧⎨⎩⎪]/.test(r.text))) continue;
     // In set-builder notation the condition separator is stretched along with
     // the outer braces. Its font baseline is not the operands' reading line.
     const setSeparator = (r: Run) => open.text==='{' && r.text==='|' &&
       Math.abs(r.height-glyphHeight)<glyphHeight*0.18 &&
       Math.abs(baseOf(r)-baseOf(open))<glyphHeight*0.18;
+    // Even ordinary-height braces enclose one expression when a variable is
+    // followed by a condition bar and a predicate. A producer can switch to
+    // its prose font for the comma between constraints. Require consecutive
+    // ink across the whole row before taking that comma into the equation.
+    const row = [...inside].sort((a,b) => a.x-b.x);
+    const separator = row.findIndex(setSeparator);
+    const setBuilder = separator > 0 && row.slice(0,separator).some(r => r.equation && /\p{L}/u.test(r.text)) &&
+      row.slice(separator+1).some(r => r.equation && /[=><≠≤≥∈]/u.test(r.text)) &&
+      row.filter(setSeparator).length === 1 &&
+      [...row,close].every((r,i) => r.x - right(i ? row[i-1] : open) <= glyphHeight * .55);
+    if (inside.some(r => !r.equation && !(setBuilder && r.text === ','))) continue;
     const operands=inside.filter((r)=>!setSeparator(r));
     if (!operands.length) continue;
     const main=operands.reduce((a,b)=>a.height>=b.height?a:b), h=main.height, baseline=baseOf(main);
     if (inside.some((r)=>!setSeparator(r) && Math.abs(baseOf(r)-baseline)>h*0.2)) continue;
-    const powers=active().filter((r)=>r.id!==close.id && !inside.includes(r) && !r.latex &&
+    const powers=hasRightHandSide ? [] : active().filter((r)=>r.id!==close.id && !inside.includes(r) && !r.latex &&
       /^[A-Za-z0-9+−-]+$/.test(r.text) && r.height<=h*0.82 && r.height>=h*0.4 &&
       r.x-right(close)>=-h*0.15 && r.x-right(close)<=h*0.28 &&
       baseOf(close)-baseOf(r)>glyphHeight*0.18 && baseOf(close)-baseOf(r)<glyphHeight*0.8 && !across(close,r));
     // Two vertically distinct candidates are ambiguous; retain both as atoms.
     const sup=powers.length && powers.every((r)=>Math.abs(baseOf(r)-baseOf(powers[0]))<h*0.16)?powers:[];
-    const indices=active().filter(r=>r.id!==close.id && !inside.includes(r) && !r.latex &&
+    const indices=hasRightHandSide ? [] : active().filter(r=>r.id!==close.id && !inside.includes(r) && !r.latex &&
       /^\d+$/.test(r.text) && r.equation && r.height<=h*.82 && r.height>=h*.4 &&
       r.x-right(close)>=-h*.15 && r.x-right(close)<=h*.28 &&
       baseOf(r)-baseline>h*.18 && baseOf(r)-baseline<h*.7 && !across(close,r));
     const sub=indices.length && indices.every(r=>Math.abs(baseOf(r)-baseOf(indices[0]))<h*.16)?indices:[];
-    if(glyphHeight<h*1.15 && !sup.length && !sub.length) continue;
+    if(glyphHeight<h*1.15 && !setBuilder && !(open.bracketAssembly && close.bracketAssembly) && !sup.length && !sub.length) continue;
     const latex=`\\left${expr(open)}${words(inside)}\\right${expr(close)}${sup.length?`^{${words(sup)}}`:''}${sub.length?`_{${words(sub)}}`:''}`;
     fold(open,[...inside,close,...sup,...sub],latex,baseline,h);
     events.push({kind:'delimitedExpression',sourceIds:open.sourceIds,latex});
+  }
+
+  // A producer can switch to a body font for the expectation brackets.
+  // Their nominal advance can
+  // overlap the math ink. Both matching signs and a contiguous row of
+  // equation operands must be present before grouping an expectation value.
+  for (const open of active().filter(r => /^[〈⟨]$/u.test(r.text))) {
+    const h = open.height, baseline = baseOf(open);
+    const row = active().filter(r => r.x > open.x && Math.abs(baseOf(r) - baseline) < h * .18)
+      .sort((a, b) => a.x - b.x);
+    const end = row.findIndex(r => /^[〈〉⟨⟩]$/u.test(r.text));
+    if (end < 1) continue;
+    const close = row[end], inside = row.slice(0, end);
+    if (!/^[〉⟩]$/u.test(close.text) || Math.abs(close.height - h) > h * .15 ||
+      inside.some((r, i) => !r.equation || r.mathRole ||
+        r.x - right(i ? inside[i - 1] : open) > h * .45 || across(open, r)) ||
+      close.x - right(inside[end - 1]) > h * .45 || across(open, close)) continue;
+    const base = inside[0], latex = `\\left\\langle ${words(inside)}\\right\\rangle`;
+    fold(open, [...inside, close], latex, baseOf(base), base.height);
+    events.push({ kind: 'angleDelimiters', sourceIds: open.sourceIds, latex });
   }
 
   // A producer can switch to a body font for just the multiplication dot
@@ -718,7 +844,9 @@ export function reconstructMathRuns(input: PageText[], rules: Rule[] = []) {
     if (dot.text === '′') {
       const geometricLabel = /^(?:∠)?[A-Z]{1,3}$/.test(left.text);
       const derivative = /^[A-Za-z]$/.test(left.text) && next?.text.startsWith('(');
-      if (!geometricLabel && !derivative) continue;
+      const primedFactor = /^[A-Za-z\u0370-\u03ff]$/u.test(left.text) &&
+        next && /^[A-Za-z\u0370-\u03ff]$/u.test(next.text);
+      if (!geometricLabel && !derivative && !primedFactor) continue;
     } else if (!next) continue;
     dot.equation = true;
     dot.latex = dot.text === '′' ? "'" : '\\cdot ';
@@ -744,7 +872,9 @@ export function reconstructMathRuns(input: PageText[], rules: Rule[] = []) {
           Math.abs(r.height - current.height) <=
             Math.min(r.height, current.height) * 0.18 &&
           current.x - right(r) >= -Math.min(r.height, current.height) * 0.22 &&
-          current.x - right(r) <= Math.min(r.height, current.height) * 0.35 &&
+          // Binary relations often have wider math spacing than adjacent atoms.
+          current.x - right(r) <= Math.min(r.height, current.height) *
+            (current.text === '=' || r.text.endsWith('=') ? 0.55 : 0.35) &&
           // Never jump over an unclassified in-line character. Keep the math
           // split instead of moving that character past its right operand.
           !merged.some(between => between.id !== r.id && !between.equation &&
@@ -760,7 +890,7 @@ export function reconstructMathRuns(input: PageText[], rules: Rule[] = []) {
     }
     const complex = !!previous.latex || !!current.latex || !!previous.sourceMathLatex || !!current.sourceMathLatex,
       combined = complex
-        ? expr(previous) + expr(current)
+        ? joinMath(expr(previous), expr(current))
         : previous.text + current.text,
       before = baseOf(previous),
       h = previous.height;
@@ -826,11 +956,12 @@ export function reconstructMathRuns(input: PageText[], rules: Rule[] = []) {
     coverage.length === input.length && coverage.every((id, i) => id === i);
   const result = finalRuns
     .filter((r) => !(r.vectorSource && r.mathRole))
-    .map(({ id: _id, latex, sourceMathLatex, sourceIds: _sourceIds, ...r }) => ({
+    .map(({ id: _id, latex, sourceMathLatex, bracketAssembly: _bracketAssembly, sourceIds: _sourceIds, ...r }) => ({
       ...r,
       // Some producers store l/o/g as three glyphs. Promote names only after
       // those atoms have been joined inside a reconstructed math expression.
       text: latex || sourceMathLatex ? `$${(latex ?? sourceMathLatex!)
+        .replace(/\\mathrm\{(sin|cos|tan|log|ln)\}(?=[A-Za-z])/g, '\\$1 ')
         .replace(/\\mathrm\{(sin|cos|tan|log|ln)\}/g, '\\$1')
         .replace(/(?<![\\A-Za-z])(sin|cos|tan|log|ln)(?![A-Za-z])/g, '\\$1')}$` : r.text,
     }))

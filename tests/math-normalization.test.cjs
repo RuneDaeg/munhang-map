@@ -140,3 +140,27 @@ test('web route uses the same plain-prose and valid JSON formula instructions', 
   const response = await POST(new Request('http://localhost/api/recognize', { method: 'POST', body: JSON.stringify({ image: 'data:image/jpeg;base64,/9j/2Q==', questions: [{ number: 1, text: '테스트 문항' }] }) }));
   assert.equal(response.status, 200);
 });
+
+test('printed upright function names keep their base, power and argument in saved math', () => {
+  const input = String.raw`$\frac{\mathrm{s}\mathrm{i}\mathrm{n}A}{\mathrm{sin}B}+\mathrm{c}\mathrm{o}\mathrm{s}^{2}\theta+\mathrm{l}\mathrm{o}\mathrm{g}_{2}x$`;
+  const expected = String.raw`$\frac{\sin A}{\sin B}+\cos^{2}\theta+\log_{2}x$`;
+  assert.equal(normalize(input), expected);
+  assert.equal(normalize(expected), expected);
+  for (const unchanged of [
+    String.raw`$\mathrm{s}\cdot\mathrm{i}\cdot\mathrm{n}x$`,
+    String.raw`$\mathrm{c}\mathrm{o}\mathrm{s}\mathrm{t}(x)$`,
+    String.raw`$\mathit{s}\mathit{i}\mathit{n}x$`,
+    String.raw`$a+\text{\mathrm{s}\mathrm{i}\mathrm{n}x}$`,
+  ]) assert.equal(normalize(unchanged), unchanged);
+});
+
+test('review text repairs an escaped font command and Korean condition line breaks in their own contexts', () => {
+  const source = '$8^{\textit{x}}<1024\\times2^{\textit{x}}$';
+  const formula = String.raw`$8^{\textit{x}}<1024\times2^{\textit{x}}$`;
+  assert.equal(normalize(source), formula);
+  const conditions = String.raw`(가) 집합의 크기는 4이다.\n( 나 ) $x\ne0$이다.`;
+  assert.equal(normalize(conditions), conditions.replace(String.raw`\n(`,'\n('));
+  for (const unchanged of ['본문\textit{x}', String.raw`문자열 "\n(나)"`, String.raw`$\nabla f+\nu$`]) {
+    assert.equal(normalize(unchanged), unchanged);
+  }
+});

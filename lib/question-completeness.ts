@@ -129,6 +129,20 @@ function includesPrompt(text: string, prompt: string) {
   });
 }
 
+// A vision response sometimes puts the printed set separator and commas in
+// plain text between formulas. Only restore an entire known source expression
+// if *every* identifier, constraint, sign and punctuation mark still agrees.
+function restoreSourceSetExpressions(text: string, source: string) {
+  const evidence = (value: string) => value.replace(/\$/g, '')
+    .replace(/\\(?:left|right)(?![A-Za-z])/g, '').replace(/\\times(?![A-Za-z])/g, '×').replace(/\s/g,'');
+  const sourceSets = new Map<string,string>();
+  for (const match of source.matchAll(/\$\\left\\\{[^$\n]*\|[^$\n]*\\right\\\}\$/gu))
+    sourceSets.set(evidence(match[0]), match[0]);
+  if (!sourceSets.size) return text;
+  return text.replace(/\$(?:\\left)?\\\{[^$\n]+\$[ \t]*\|[ \t]*(?:\$[^$\n]+\$[ \t]*,[ \t]*)*\$[^$\n]*(?:\\right)?\\\}\$/gu,
+    split => sourceSets.get(evidence(split)) ?? split);
+}
+
 export function preserveQuestionParts(candidate: string, original: string, choicesValue: unknown, recognizedStem = '') {
   let text = normalizeQuestionText(candidate);
   const source = normalizeQuestionText(original);
@@ -140,6 +154,7 @@ export function preserveQuestionParts(candidate: string, original: string, choic
   const choices = fromSource.length > fromApi.length ? fromSource : fromApi.length ? fromApi : fromSource;
   const prompt = leadingPrompt(source) || leadingPrompt(normalizeQuestionText(recognizedStem));
   if (prompt && !includesPrompt(text, prompt)) text = `${prompt}\n${text}`;
+  text = restoreSourceSetExpressions(text, source);
   text = preserveInlineMarkers(text, source);
   if (!inlineQuestion(source) && !inlineQuestion(text) && choices.length) {
     const attached = attachChoices(text, choices);

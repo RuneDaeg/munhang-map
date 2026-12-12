@@ -9,6 +9,7 @@ const {
   glyphOutlineFingerprint,
   extractPositionedText,
   joinEquationRuns,
+  splitEquationTextItems,
 } = require('../lib/pdf-text.ts');
 const { layoutPage, locateQuestions } = require('../lib/pdf-layout.ts');
 const {
@@ -69,6 +70,40 @@ test('a missing or differently shaped font is never decoded just from its name o
     ]);
   }
   assert.equal(glyphOutlineFingerprint(new Uint8Array(7), 0xe002), undefined);
+});
+
+test('an operator accent isolates the centered letter from a merged equation at its painted boundaries', () => {
+  const viewport = [1, 0, 0, -1, 0, 100];
+  const item = { str: 'H=2', fontName:'eq', width:18, transform:[10, 0, 0, 10, 20, 50] };
+  const area = (text, x, width, baseline, fontName = 'eq') => ({
+    fontName, baseline, height:10, glyphs:[{text, x, right:x + width}],
+  });
+  const letters = [area('H',20,7,50), area('=',27,6,50), area('2',33,5,50)];
+  for (const [symbol, code] of [['ˆ','\ue063'], ['˙','\ue05f']]) {
+    const decoders = new Map([['eq', new Map([[code, symbol]])]]);
+    const split = accent => splitEquationTextItems([item], viewport, [...letters, accent], decoders);
+    assert.deepEqual(split(area(code, 19, 9, 46.5)).map(i=>[i.str,i.width]), [['H',7],['=2',11]]);
+    assert.deepEqual(split(area(code, 19, 9, 50)), [item], 'on the baseline');
+    assert.deepEqual(split(area(code, 19, 9, 46.5, 'other')), [item], 'other font');
+    assert.deepEqual(split(area(code, 27, 6, 46.5)), [item], 'centered on an operator');
+  }
+});
+
+test('a marked prefix survives overlapping operator advances in an otherwise identical painted run', () => {
+  const view = [1,0,0,-1,0,100];
+  const font = 'eq';
+  const item = {str:'x] = − iℏ', fontName:font, width:48, transform:[11,0,0,11,10,50]};
+  const paint = (text,x,right,baseline=50) => ({text, fontName:font, height:11, baseline, glyphs:[{text,x,right}]});
+  const glyphs = [paint('x',10,16), paint(']',17,20), paint('=',25,38), paint('−',38,51),
+    paint('i',48,52), paint('ℏ',52,58)];
+  const accent = paint('\ue063',10,17,47);
+  const decoders = new Map([[font,new Map([['\ue063','ˆ']])]]);
+  const split = painted => splitEquationTextItems([item],view,painted,decoders);
+  const parts = split([accent,...glyphs]);
+  assert.deepEqual(parts.map(i=>i.str), ['x','] = − iℏ']);
+  assert.deepEqual(parts.map(i=>[i.transform[4],i.width]), [[10,6],[17,41]]);
+  assert.deepEqual(split(glyphs),[item]);
+  assert.deepEqual(split([accent,...glyphs, glyphs[0]]),[item]);
 });
 
 const run = (text, x, changes = {}) => ({
@@ -273,3 +308,60 @@ test(
     }
   },
 );
+
+// Both optional fixtures stay on the user's computer. Check the full painted
+// page, including the cover and footers, before question-boundary filtering.
+for (const {envName, pageCount, expectedGlyphs, readings} of [
+  {envName:'MUNHANG_PHYSICS_TEACHER_PDF', pageCount:7, expectedGlyphs:492, readings:{
+    0xe0a9:'ν', 0xe0b4:'ω', 0xe0b1:'ϕ', 0xe0b3:'ψ', 0xe0b6:'ℏ', 0xe011:'R',
+    0xe063:'ˆ', 0xe05f:'˙', 0xe100:'⎡', 0xe101:'|', 0xe102:'⎤', 0xe103:'⎣', 0xe104:'⎦', 0xe105:'⎥',
+  }},
+  {envName:'MUNHANG_PHYSICS_CONTEST_PDF', pageCount:12, expectedGlyphs:469, readings:{0xe0ea:'f', 0xe011:'R', 0xe006:'G', 0xe0f6:'r'}},
+]) {
+  test(`physics source glyph recovery: ${envName}`, {skip:!process.env[envName]}, async () => {
+    if (process.env.CODEX_CANVAS_MODULE) {
+      const { DOMMatrix, ImageData, Path2D } = require(process.env.CODEX_CANVAS_MODULE);
+      Object.assign(global, {DOMMatrix, ImageData, Path2D});
+    }
+    const path = require('node:path');
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const base = path.dirname(require.resolve('pdfjs-dist/package.json'));
+    const pdf = await pdfjs.getDocument({
+      data:new Uint8Array(fs.readFileSync(process.env[envName])), fontExtraProperties:true,
+      cMapUrl:path.join(base,'cmaps')+path.sep, cMapPacked:true,
+      standardFontDataUrl:path.join(base,'standard_fonts')+path.sep,
+    }).promise;
+    let recovered = 0;
+    const unseen = new Map(Object.entries(readings).map(([key,value]) => [String.fromCodePoint(Number(key)),value]));
+    try {
+      assert.equal(pdf.numPages, pageCount);
+      for (let n=1; n<=pdf.numPages; n++) {
+        const page = await pdf.getPage(n), viewport = page.getViewport({scale:1});
+        const [content, operators] = await Promise.all([page.getTextContent(), page.getOperatorList()]);
+        const result = extractPositionedText(content.items, viewport.transform, operators, pdfjs.OPS,
+          id => page.commonObjs.get(id), pdfRules(operators, pdfjs.OPS, viewport.transform));
+        recovered += result.recoveredGlyphs;
+        assert.equal(countUnresolvedGlyphs(result.items.map(i=>i.text).join('')), 0, `page ${n}`);
+        for (const item of content.items.filter(i=>i.str)) {
+          for (const unicode of item.str) {
+            if (!unseen.has(unicode)) continue;
+            const font = page.commonObjs.get(item.fontName);
+            const entry = Object.entries(font.toUnicode._map).find(([,value])=>value===unicode);
+            assert.ok(entry);
+            const fontChar = String.fromCodePoint(font.toFontChar[Number(entry[0])]);
+            const atom = extractPositionedText([{str:unicode,fontName:'eq',width:6,transform:[10,0,0,10,0,50]}],
+              viewport.transform, {fnArray:[1,2],argsArray:[['eq',10],[[{unicode,fontChar}]]]},
+              {setFont:1,showText:2}, () => font);
+            const visible = atom.items.map(i=>i.text).join('').replace(/\$/g, '').replace(/\\(?:mathit|mathrm)\{([^{}]*)\}/g,'$1');
+            assert.equal(visible, unseen.get(unicode));
+            unseen.delete(unicode);
+          }
+        }
+      }
+      assert.equal(unseen.size, 0);
+      assert.equal(recovered, expectedGlyphs);
+    } finally {
+      await pdf.destroy();
+    }
+  });
+}

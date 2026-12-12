@@ -2,6 +2,10 @@
 
 문항맵 자체 코드는 MIT 라이선스이며 전문은 [LICENSE](./LICENSE)에 있습니다. 아래는 문항맵에 포함된 제3자 자료의 출처와 고지이며, 각각의 조건이 별도로 적용됩니다.
 
+## 이용·보호 안내의 출처
+
+문항맵의 이용 항목과 허용 범위는 제작·권리자 Rune이 게시한 [도름스 앱 페이지](https://dorms.school/apps/adf5bd62-4678-4343-b55d-3e70e02e3b1a)의 안내 버전 1을 따릅니다. 공개 안내 작성에 사용한 도구는 **dorms-check 0.8.2 · Team DoRm · 교사 홍창욱 제작**입니다. 도구에는 DoRms Member Community License 1.0이 적용되며, 문항맵 실행본에는 공개 안내 결과물만 포함됩니다. [도구 고정 리비전](https://github.com/shinnanchanguk/dorms-check/tree/aa0abbc9281d05e306bfb132c0b00db1663bfb78) · [도구 라이선스](https://github.com/shinnanchanguk/dorms-check/blob/aa0abbc9281d05e306bfb132c0b00db1663bfb78/LICENSE)
+
 ## PDF equation-character recovery
 
 ### PDF character maps

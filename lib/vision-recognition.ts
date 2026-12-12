@@ -4,9 +4,10 @@ import { normalizeQuestionText } from './math-normalization';
 import { countUnresolvedGlyphs, glyphWarning } from './pdf-text';
 import { overlayQuestionBoxes, parseQuestionContent, questionPlainText, questionTextFromBlocks, restoreQuestionStructure } from './question-content';
 import { hasDuplicatedStem, includesRecognizedChoices, numberedApiChoices, preserveQuestionParts } from './question-completeness';
-import { preserveSourceStructures } from './structure-completeness';
+import { preservePrintedQuestionLayout, preserveSourceStructures } from './structure-completeness';
 import { hasMissingSourcePrescripts, hasMissingSourceScripts, hasMisplacedSourceScripts, mathQualityIssues } from './math-quality';
 import { preserveSourceTextFormatting } from './source-text-formatting';
+import { restoreRecognitionImagePositions } from './vision-source-images';
 import { questionLabel } from './question-context';
 
 type NormalizedBox = [number, number, number, number];
@@ -99,6 +100,14 @@ export async function enhanceQuestionsWithVision(
       const recognized = result.questions?.find((item) => item.number === question.number);
       if (!recognized) throw new Error(`${label} 문항의 판독 결과가 없습니다.`);
       const completion = completeQuestionText(question.text, recognized);
+      if (question.sourceImages?.length) {
+        const restored = restoreRecognitionImagePositions(question.text, completion.text);
+        if (restored === undefined) {
+          completion.text = question.text;
+          completion.source = 'original';
+          completion.warning = [completion.warning, '그림 앞뒤의 원문 위치를 확인할 수 없어 기존 본문과 그림을 유지했습니다.'].filter(Boolean).join(' ');
+        } else completion.text = restored;
+      }
       if (completion.warning) warnings.push(`${label}: ${completion.warning}`);
       // Diagnostics contain no exam text, images, provider URLs, or credentials.
       console.info('[recognition-structure]', { number: question.number, source: completion.source, warning: Boolean(completion.warning) });
@@ -180,7 +189,9 @@ function completeQuestionText(original: string, recognized: VisionItem) {
     source = 'original';
     warning = '발문·자료·선택지 누락이 의심되어 기존 내용을 보존했습니다. 원문과 비교해 주세요.';
   }
-  const parts = preserveQuestionParts(candidate, normalizedOriginal, recognized.choices, typeof recognized.directStem === 'string' ? recognized.directStem : '');
+  const printedLayout = preservePrintedQuestionLayout(candidate, normalizedOriginal);
+  if (printedLayout !== candidate) warning = [warning, '원문에서 확인한 발문과 선택지 배치를 유지했습니다.'].filter(Boolean).join(' ');
+  const parts = preserveQuestionParts(printedLayout, normalizedOriginal, recognized.choices, typeof recognized.directStem === 'string' ? recognized.directStem : '');
   if (parts.keptOriginal) source = 'original';
   warning = [warning, parts.warning].filter(Boolean).join(' ');
   const protectedStructure = preserveSourceStructures(restoreQuestionStructure(parts.text), normalizedOriginal);

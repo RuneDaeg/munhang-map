@@ -43,6 +43,20 @@ const families: Record<string, string[]> = {
 
 export function detectExamSubject(headerText: string, catalog: StandardRecord[], page: number, previous?: ExamSubject): ExamSubject | undefined {
   const header = compact(headerText);
+  // Subject titles in contests and teacher qualification booklets can differ
+  // from the catalogue. Use the printed heading, never a term in the stem.
+  const headings = headerText.split('\n').map(compact);
+  const contest = headings.map(line => line.match(/(물리학?|화학|생명과학|지구과학)(?:경시)?(?:대회|올림피아드)(?:문제지)?$/u)?.[1]).find(Boolean);
+  const printed = contest ?? (headings.includes('물리') ? '물리' : undefined);
+  if (printed) {
+    const family = printed === '물리' ? '물리학' : printed;
+    const middle = Boolean(contest && /중학생|중학교/.test(header));
+    const subjectKeys = [...new Set(catalog
+      .filter(row => middle ? row.school === '중학교' && row.subject === '과학'
+        : families[family]?.includes(row.subject))
+      .map(row => `${row.school}|${row.subject}`))];
+    if (subjectKeys.length) return {label: family, headerText, subjectKeys, page};
+  }
   const school = /중학교|중[123]학년/.test(header) ? '중학교'
     : /고등학교|고[123]|학력평가|대학수학능력|수능|모의평가|과학탐구|사회탐구|통합과학|통합사회/.test(header) ? '고등학교' : undefined;
   const subjects = [...new Set(catalog.map((item) => item.subject))];

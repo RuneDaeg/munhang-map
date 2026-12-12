@@ -1,4 +1,4 @@
-import { layoutPage, locateQuestions, type PageLayout, type PageText } from './pdf-layout';
+import { layoutPage, locateQuestions, printedQuestionStart, type PageLayout, type PageText } from './pdf-layout';
 import { detectExamSubject, type ExamSubject } from './exam-subject';
 import type { QuestionCapture } from './question-capture';
 import { createPdfCaptureRenderer, pdfCanvasSize } from './pdf-capture-renderer';
@@ -6,6 +6,7 @@ import type { PDFPageProxy } from 'pdfjs-dist';
 import { pdfCMapOptions } from './pdf-resources';
 import { pdfRules, structureQuestionRegion, type Rule } from './pdf-structures';
 import { countUnresolvedGlyphs, extractPositionedText } from './pdf-text';
+import { createPdfImageInkReader } from './pdf-image-ink';
 import { pdfImageAreas, locateVisualChoices, type PdfImageArea } from './pdf-visual-choices';
 import type { ValidationFlag } from './question-validation';
 import { mapAssessment } from './assessment-mapping';
@@ -66,6 +67,7 @@ export type AnalyzedQuestion = {
   captureReviewed?: boolean;
   examSubject?: ExamSubject;
   selectedSubjectKey?: string;
+  manualStandardCode?: string;
   sourceFileName?: string;
   assessmentText?: string;
   sharedPassage?: {range:[number,number];text:string;pages:number[]};
@@ -123,7 +125,7 @@ export async function analyzePdf(file: File, onProgress?: (page: number, total: 
     const [content, pageImage, operators] = await Promise.all([page.getTextContent(), renderPageCapture(page), page.getOperatorList()]);
     const rules = pdfRules(operators, pdfjs.OPS, viewport.transform);
     const { items: positioned, mathWarnings } = extractPositionedText(content.items, viewport.transform, operators, pdfjs.OPS, (id) => page.commonObjs.get(id), rules);
-    const images=pdfImageAreas(operators,pdfjs.OPS,viewport.transform);
+    const images=pdfImageAreas(operators,pdfjs.OPS,viewport.transform,createPdfImageInkReader(page));
     const layout=layoutPage(positioned, viewport.width, viewport.height, pageNumber, {rules, images});
     pages.push(layout);
     const rasterStructures=await imageTextStructures(pageImage,viewport.width,viewport.height,images,layout.bodyItems);
@@ -164,15 +166,35 @@ export async function analyzePdf(file: File, onProgress?: (page: number, total: 
         warnings.push('분수·루트의 일부 배치를 확정하지 못했습니다. 원문과 대조해 주세요.');
     }
     if(visualChoices.length) warnings.push('그림형 선택지는 셀 배치와 빗금을 원본 이미지로 보존했습니다. 아래 선택지 캡처를 기준으로 확인하세요.');
-    const structuredRegions = chunk.regions.map(region => {
+    const sourceImages: NonNullable<AnalyzedQuestion['sourceImages']> = [];
+    let imageBytes = 0;
+    const structuredRegions = [];
+    for (const region of chunk.regions) {
       const source = geometry[region.page-1], page = pages[region.page-1];
-      return structureQuestionRegion(source.items,source.rules,region.box,page.width,page.height,source.rasterStructures,source.images);
-    });
+      const choices = visualChoices.filter(choice => choice.page === region.page);
+      const located = structureQuestionRegion(source.items, source.rules, region.box, page.width, page.height,
+        source.rasterStructures, source.images, {page:region.page, choiceBoxes:choices.map(c => c.box)});
+      for (const figure of located.figures) {
+        if (sourceImages.some(i => i.id === figure.id)) continue;
+        const image = sourceImages.length < 40 ? await captureRenderer.render(region.page, figure.box) : undefined;
+        if (image && imageBytes + image.length <= 40_000_000) {
+          sourceImages.push({id:figure.id, label:figure.label, image});
+          imageBytes += image.length;
+        } else {
+          located.text = located.text.replaceAll('[삽입 그림: ' + figure.id + ']', '[그림: 원문 캡처 참조]');
+          warnings.push('본문 그림의 저장 용량을 초과했습니다. 원문 캡처에서 확인해 주세요.');
+        }
+      }
+      structuredRegions.push(located);
+    }
     warnings.push(...structuredRegions.flatMap(region=>region.warnings));
     const sourceNumber = chunk.sourceQuestionNumber ?? chunk.number;
-    const structuredText = normalizeQuestionText(structuredRegions.map(region=>region.text).join('\n').replace(new RegExp(`^\\s*${sourceNumber}\\s*[.)]\\s*`),'') || chunk.text);
-    const assessmentText = normalizeQuestionText(structuredRegions.slice(chunk.sharedRegionCount ?? 0).map(region=>region.text).join('\n')
-      .replace(new RegExp(`^\\s*${sourceNumber}\\s*[.)]\\s*`),''));
+    const regionTexts = structuredRegions.map(region => region.text);
+    const ownRegion = chunk.sharedRegionCount ?? 0;
+    const prefix = printedQuestionStart(regionTexts[ownRegion] ?? '');
+    if (prefix?.number === sourceNumber) regionTexts[ownRegion] = prefix.rest;
+    const structuredText = normalizeQuestionText(regionTexts.join('\n') || chunk.text);
+    const assessmentText = normalizeQuestionText(regionTexts.slice(ownRegion).join('\n'));
     questions.push(classifyQuestion({
       number: chunk.number,
       sourceQuestionNumber: chunk.sourceQuestionNumber,
@@ -185,6 +207,7 @@ export async function analyzePdf(file: File, onProgress?: (page: number, total: 
       standardCode: '', standard: '', confidence: 0, domain: '',
       sourcePageImage: pageImages[chunk.page - 1],
       questionCaptures,
+      sourceImages: sourceImages.length ? sourceImages : undefined,
       visualChoices: visualChoices.length ? visualChoices : undefined,
       analysisWarning: [...new Set(warnings)].join(' ') || undefined,
       captureWarning: chunk.warning,
@@ -219,14 +242,41 @@ async function renderPageCapture(page: PDFPageProxy) {
 }
 
 export function classifyQuestion(question: AnalyzedQuestion, catalog: StandardRecord[], subjectKey?: string): AnalyzedQuestion {
+  const selected = subjectKey ?? question.selectedSubjectKey;
+  const recommended = recommendStandards(question, catalog, selected);
+  if (question.manualStandardCode && selected === question.selectedSubjectKey) {
+    const manual = chooseQuestionStandard(recommended, catalog, question.manualStandardCode);
+    if (manual) return manual;
+  }
+  return recommended;
+}
+
+/** A teacher can select any entry in the chosen course, including entries beyond the automatic shortlist. */
+export function chooseQuestionStandard(question: AnalyzedQuestion, catalog: StandardRecord[], code: string, courseKey = question.selectedSubjectKey): AnalyzedQuestion | undefined {
+  const candidate = question.standardCandidates?.find(option => option.code === code && (!courseKey || option.domain.replace(' · ', '|') === courseKey));
+  const subjectKey = courseKey ?? candidate?.domain.replace(' · ', '|');
+  if (!subjectKey) return undefined;
+  const row = catalog.find(item => item.code === code && `${item.school}|${item.subject}` === subjectKey);
+  if (!row) return undefined;
+  return {
+    ...question, selectedSubjectKey: subjectKey, manualStandardCode: row.code,
+    standardCode: row.code, standard: row.statement, domain: `${row.school} · ${row.subject}`,
+    confidence: candidate?.confidence ?? 0, mappingArea: candidate && question.mappingArea,
+    mappingReason: '사용자가 성취기준을 직접 선택했습니다.', validationFlags: undefined,
+  };
+}
+
+function recommendStandards(question: AnalyzedQuestion, catalog: StandardRecord[], subjectKey?: string): AnalyzedQuestion {
+  const course = subjectKey && catalog.find(row => `${row.school}|${row.subject}` === subjectKey);
+  const fallbackDomain = course ? `${course.school} · ${course.subject}` : question.examSubject?.label ?? question.domain;
   const assessment = mapAssessment(question,catalog,subjectKey);
   if(assessment) {
     const standardCandidates=assessment.candidates.map(c=>({code:c.code,standard:c.standard,domain:c.domain,reason:c.reason,confidence:0}));
     const subjectCandidates=[...new Map(assessment.candidates.map(c=>[c.subjectKey,{key:c.subjectKey,label:c.domain,confidence:0}])).values()];
     const best=standardCandidates[0];
-    return {...question,selectedSubjectKey:subjectKey ?? question.selectedSubjectKey,
+    return {...question,manualStandardCode:undefined,selectedSubjectKey:subjectKey ?? question.selectedSubjectKey,
       standardCode:best?.code ?? '',standard:best?.standard ?? '해당 없음 · 평가 요소와 교과를 확인해 주세요.',
-      domain:best?.domain ?? question.examSubject?.label ?? question.domain,confidence:0,
+      domain:best?.domain ?? fallbackDomain,confidence:0,
       standardCandidates,subjectCandidates,mappingArea:assessment.areaLabel,mappingReason:assessment.reason};
   }
   const selectedSubjectKey = subjectKey ?? question.selectedSubjectKey;
@@ -254,15 +304,15 @@ export function classifyQuestion(question: AnalyzedQuestion, catalog: StandardRe
     ...(scienceScope ? { reason: scienceScope.reason } : {}),
   }));
   const best = standardCandidates[0];
-  return { ...question, selectedSubjectKey, standardCode: best?.code ?? '', standard: best?.standard ?? '해당 없음 · 교과를 확인해 주세요.', confidence: scienceScope ? 0 : best?.confidence ?? 0, domain: best?.domain ?? question.examSubject?.label ?? '', standardCandidates, subjectCandidates, mappingArea:scienceScope?.area, mappingReason:scienceScope ? scienceScope.reason + (!best ? ' 선택한 과목의 목록에 맞는 기준이 없어 판단을 보류합니다.' : '') : undefined, validationFlags:undefined };
+  return { ...question, manualStandardCode:undefined, selectedSubjectKey, standardCode: best?.code ?? '', standard: best?.standard ?? '해당 없음 · 교과를 확인해 주세요.', confidence: scienceScope ? 0 : best?.confidence ?? 0, domain: best?.domain ?? fallbackDomain ?? '', standardCandidates, subjectCandidates, mappingArea:scienceScope?.area, mappingReason:scienceScope ? scienceScope.reason + (!best ? ' 선택한 과목의 목록에 맞는 기준이 없어 판단을 보류합니다.' : '') : undefined, validationFlags:undefined };
 }
 
 export function splitIntoQuestions(pages: string[][]): QuestionChunk[] {
   const rows = pages.flatMap((lines, pageIndex) => lines.flatMap((text) => splitInlineQuestionStarts(text).map((part) => ({ text: part, page: pageIndex + 1 }))));
   const candidates = rows.map((row, index) => {
-    const match = row.text.match(/^\s*(?:문항\s*)?(\d{1,2})\s*[.)]\s*(.{6,})$/);
-    return match ? { index, number: Number(match[1]), page: row.page, rest: match[2].trim() } : null;
-  }).filter((value): value is NonNullable<typeof value> => Boolean(value && value.number >= 1 && value.number <= 80));
+    const start = printedQuestionStart(row.text);
+    return start && start.rest.length >= 6 ? { index, page: row.page, ...start } : null;
+  }).filter(value => value !== null);
 
   const sequence = longestAscendingSequence(candidates);
   if (sequence.length >= 2) {

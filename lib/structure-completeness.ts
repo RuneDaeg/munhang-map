@@ -1,5 +1,6 @@
 import { formatTableSpans, tableCellOwners } from './table-spans';
 import {
+  parseQuestionContent,
   questionStructures,
   questionTextFromBlocks,
   type QuestionBlock,
@@ -115,6 +116,45 @@ function cellWasDeleted(source: string, candidate: string) {
   return deleted;
 }
 
+const viewTitle = (value: string) => /^(?:<보기>|〈보기〉|＜보기＞|\[보기\]|보기)$/.test(compact(value));
+
+/** Keep the printed boundaries of a complete, unboxed prompt or option list.
+ * Other image-derived boxes, including newly recovered material, stay editable. */
+export function preservePrintedQuestionLayout(candidate: string, original: string) {
+  const output = parseQuestionContent(candidate);
+  if (!output.some(block => block.kind === 'box')) return candidate;
+  const source = parseQuestionContent(original);
+  const tail = source.at(-1);
+  if (!tail || tail.kind !== 'text') return candidate;
+  const sourceText = unformattedText(tail.text).trim();
+  const choicesAt = sourceText.indexOf('①');
+  if (choicesAt < 0 || (sourceText.slice(choicesAt).match(/[①②③④⑤]/g) ?? []).join('') !== '①②③④⑤') return candidate;
+  const optionBox = output.at(-1);
+  if (optionBox?.kind === 'box' && viewTitle(optionBox.title) && /^\s*①/.test(optionBox.text)
+    && (optionBox.text.match(/[①②③④⑤]/g) ?? []).join('') === '①②③④⑤'
+    && /[?？]/.test(sourceText.slice(0,choicesAt)) && !/[[<〈＜]\s*보\s*기\s*[>〉＞\]]/.test(original)) {
+    const fence = `:::box ${optionBox.title}\n${optionBox.text}\n:::`;
+    if (candidate.trimEnd().endsWith(fence)) return candidate.trimEnd().slice(0,-fence.length) + optionBox.text;
+  }
+
+  // A source consisting solely of an inline formula, its printed question,
+  // score and choices gives positive evidence against an invented second stem.
+  if (source.length !== 1 || output.length !== 3) return candidate;
+  const [lead,box,rest] = output;
+  if (lead.kind !== 'text' || box.kind !== 'box' || rest.kind !== 'text' || box.title.trim()) return candidate;
+  const genericLead = /^(?:문항을|문제를)\s*읽고\s*(?:답|정답)을\s*고르시오[.。]?$/u;
+  const mathOnly = /^(?:\$[^$\n]+\$\s*)+$/u;
+  const stem = sourceText.slice(0,choicesAt).trim().replace(/^\d+[.)]\s*/u,'');
+  const suffix = stem.match(/의\s*값은\s*[?？]\s*(?:\[\s*[\d.]+\s*점\s*\])?$/u);
+  const options = rest.text.match(/^\s*(?:(?:문항|문제)의\s*)?값은\s*[?？]\s*(?:\[\s*[\d.]+\s*점\s*\])?\s*(①[\s\S]*)$/u);
+  if (!suffix || !options || !mathOnly.test(stem.slice(0,suffix.index).trim()) || !mathOnly.test(box.text.trim())
+    || !genericLead.test(unformattedText(lead.text).trim())) return candidate;
+  const sourceFormula = stem.slice(0,suffix.index).trim();
+  const formula = /^\$[^$]+\$/u.test(sourceFormula)
+    ? box.text.trim().replace(/\$\s*\$/gu, ' ') : box.text.trim();
+  return `${formula} ${suffix[0]}\n${options[1]}`;
+}
+
 /** Geometric source structures cannot silently disappear during a later AI re-read. */
 export function preserveSourceStructures(candidate: string, original: string) {
   const before = questionStructures(original);
@@ -123,6 +163,7 @@ export function preserveSourceStructures(candidate: string, original: string) {
   let result = candidate;
   let changed = false;
   let restoredMerges = false;
+  let restoredTitle = false;
   const used = new Set<QuestionBlock>();
   for (const source of before) {
     const sameKind = after.filter(
@@ -182,6 +223,16 @@ export function preserveSourceStructures(candidate: string, original: string) {
         result = result.replace(flat, () => merged);
         restoredMerges = true;
       }
+      // A source-framed set of named conditions has a known empty heading.
+      // Preserve it when the model reuses the same conditions under “<보기>”.
+      if (source.kind === 'box' && matched.kind === 'box' && !source.title && viewTitle(matched.title)
+        && /조건/.test(original) && /^\s*\(\s*가\s*\)/u.test(source.text) && /\(\s*나\s*\)/u.test(source.text)) {
+        const fence = `:::box ${matched.title}\n${matched.text}\n:::`;
+        if (result.includes(fence)) {
+          result = result.replace(fence, () => `:::box\n${matched.text}\n:::`);
+          restoredTitle = true;
+        }
+      }
       used.add(matched);
       continue;
     }
@@ -220,7 +271,7 @@ export function preserveSourceStructures(candidate: string, original: string) {
   }
   return {
     text: result,
-    warning: restoredMerges ? 'AI 판독에서 평탄화된 표에 원문의 셀 병합 범위를 복원했습니다.' : changed
+    warning: restoredTitle ? '원문의 조건 상자에서 확인한 제목·배치를 유지했습니다.' : restoredMerges ? 'AI 판독에서 평탄화된 표에 원문의 셀 병합 범위를 복원했습니다.' : changed
       ? '누락된 표 머리글을 기존 원문 구조에서 복원했습니다.'
       : '',
   };

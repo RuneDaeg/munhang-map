@@ -284,3 +284,40 @@ test('all eight supplied science PDFs reconstruct audited scripts, vectors and f
   assert.match(q(8, 4), /큰 스타이로폼 공 4 개와 작은/);
   assert.match(q(8, 4), /규산염 사면체 모형 여러 개를/);
 });
+
+test('measured area, volume and acceleration keep the full upright unit in one editable quantity', () => {
+  const magnitude = run('20', 10, 30, 10, 10);
+  const cm3 = [prose('c', 22, 30, 10, 4), prose('m', 26, 30, 10, 7), run('3', 33.2, 25.6, 6.8, 3)];
+  const acceleration = [prose('m', 22, 30, 10, 7), run('/', 29.1, 29.5, 10, 4),
+    prose('s', 33.2, 30, 10, 4), run('2', 37.5, 25.5, 6.8, 3)];
+  const density = [prose('g', 22, 30, 10, 5), run('/', 27.2, 29.6, 10, 4),
+    ...cm3.map(r => ({...r, x:r.x+9.5}))];
+  for (const {parts, expected} of [
+    {parts:cm3, expected:'$20\\,\\mathrm{cm}^{3}$'},
+    {parts:acceleration, expected:'$20\\,\\mathrm{m}/\\mathrm{s}^{2}$'},
+    {parts:density, expected:'$20\\,\\mathrm{g}/\\mathrm{cm}^{3}$'},
+  ]) for (const scale of [0.5, 1, 2]) {
+    for (const items of [[magnitude,...parts], [magnitude,...parts].toReversed()]) {
+      const result = check(scaleRuns(items, scale));
+      assert.equal(text(result), expected);
+    }
+  }
+  for (const input of [cm3, [run('a', 10, 30, 10, 10), ...cm3],
+    [magnitude, {...cm3[0], sourceFontName:'Test-Italic'}, ...cm3.slice(1)],
+    [magnitude, {...cm3[0], text:'q'}, ...cm3.slice(1)]]) {
+    assert.ok(check(input).events.every(e => e.kind !== 'measurementUnit'));
+  }
+  assert.ok(check([magnitude, ...cm3], [{x1:21, x2:21, y1:10, y2:40}]).events.every(e => e.kind !== 'measurementUnit'));
+});
+
+test('a printed prime sandwiched between two equation factors belongs to the left factor', () => {
+  const terms = [run('k', 20, 30), prose('′', 25.1, 30, 10, 2.7), run('z', 28, 30)];
+  for (const scale of [0.5, 1, 2]) for (const input of [terms, terms.toReversed()]) {
+    assert.equal(text(check(scaleRuns(input, scale))), "$k'z$");
+  }
+  // A minute mark in a measurement or an apostrophe in body text stays literal.
+  for (const input of [[run('5', 20, 30), ...terms.slice(1)],
+    [prose('k',20,30), terms[1], prose('z',28,30)]]) {
+    assert.ok(check(input).events.every(e => e.kind !== 'inlineMathOperator'));
+  }
+});

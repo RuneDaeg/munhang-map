@@ -1,3 +1,5 @@
+import { joinPdfRow } from './pdf-source-formatting';
+
 // Coordinates use the rendered viewport: origin at the top left, including rotation.
 export type PageText = {
   text: string;
@@ -6,6 +8,8 @@ export type PageText = {
   width: number;
   height: number;
   baseline?: number;
+  /** Left edge of the immediately preceding PDF run within the same printed word. */
+  continuationOfX?: number;
   equation?: boolean;
   fontName?: string;
   bold?: boolean;
@@ -47,6 +51,24 @@ function materialColumnBounds(
     right = Math.min(hardRight, Math.max(right, end + 2));
   }
   return { left, right };
+}
+
+/** A booklet border encloses the headings as well as the material and answers.
+ * Its ink must not turn an entire page into a 자료 box or prevent margin trimming. */
+function bookletFrame(rules: readonly MaterialRule[], width: number, height: number, firstHeading: Line | undefined) {
+  if (!firstHeading) return;
+  const horizontals = rules.filter(r => Math.abs(r.y1 - r.y2) < 0.7 && r.x2 - r.x1 > width * 0.72);
+  for (const top of horizontals) {
+    if (top.y1 > firstHeading.y - 3 || top.y1 > height * 0.16 || firstHeading.y - top.y1 > height * 0.08) continue;
+    const bottom = horizontals.find(r => r.y1 - top.y1 > height * 0.72
+      && Math.abs(r.x1 - top.x1) < 2 && Math.abs(r.x2 - top.x2) < 2);
+    if (!bottom) continue;
+    const hasSide = (x: number) => rules.some(r => Math.abs(r.x2 - r.x1) < 0.7 && Math.abs(r.x1 - x) < 2
+      && Math.abs(r.y1 - top.y1) < 2 && Math.abs(r.y2 - bottom.y1) < 2);
+    if (hasSide(top.x1) && hasSide(top.x2) && firstHeading.x >= top.x1 + 3
+      && firstHeading.x < top.x1 + (top.x2 - top.x1) * 0.2)
+      return { left: top.x1 + 3, right: top.x2 - 3, top: top.y1 + 3, bottom: bottom.y1 - 3 };
+  }
 }
 
 /** A verified page-number enclosure starts before its numeral glyphs. */
@@ -148,9 +170,7 @@ function linesFrom(items: PageText[], column: number): Line[] {
           width: Math.max(...parts.map(p=>(p.sourceBounds ?? p).x+(p.sourceBounds ?? p).width))-Math.min(...parts.map(p=>(p.sourceBounds ?? p).x)),
           height: Math.max(...parts.map(p=>(p.sourceBounds ?? p).y+(p.sourceBounds ?? p).height))-Math.min(...parts.map(p=>(p.sourceBounds ?? p).y)),
         },
-        text: parts
-          .map((part) => part.text)
-          .join(' ')
+        text: joinPdfRow(parts)
           .replace(/\s+/g, ' ')
           .trim(),
       };
@@ -158,13 +178,31 @@ function linesFrom(items: PageText[], column: number): Line[] {
     .sort((a, b) => a.y - b.y);
 }
 
+/** Parse a printed heading only at the beginning of a line, never an in-text reference. */
+export function printedQuestionStart(text: string) {
+  // The layout pass reads bare text, but structured paragraphs carry the
+  // PDF author's <b>/<u> styling. Remove just the heading from both forms.
+  const trimmed = text.trimStart();
+  const style = trimmed.match(/^(?:<b>)?(?:<u>)?/)![0];
+  const line = trimmed.slice(style.length);
+  const match = line.match(/^(?:[[【〔［]\s*문\s*[제항]\s*(\d(?:\s*\d)?)\s*[】〕］\]]|(?:문[항제]\s*)?(\d{1,2})\s*[.)])/);
+  if (!match) return null;
+  const number = Number((match[1] ?? match[2]).replace(/\s/g, ''));
+  let tail = line.slice(match[0].length);
+  let remainingStyle = style;
+  for (const tag of ['u', 'b']) {
+    if (remainingStyle.endsWith(`<${tag}>`) && tail.startsWith(`</${tag}>`)) {
+      tail = tail.slice(tag.length + 3);
+      remainingStyle = remainingStyle.slice(0, -(tag.length + 2));
+    }
+  }
+  // An unenclosed numeric prefix may instead be a measurement or point value.
+  if (number < 1 || number > 80 || (match[2] && (/^\d/.test(tail) || /^\s*점(?:\s*[\])]|$)/.test(tail)))) return null;
+  return { number, rest: remainingStyle + tail.trimStart() };
+}
+
 function questionStart(line: PageText) {
-  const match = line.text.match(/^\s*(?:문항\s*)?(\d{1,2})\s*[.)](\s*)(.*)$/);
-  if (!match || Number(match[1]) < 1 || Number(match[1]) > 80) return null;
-  // Decimal measurements and point values are not question numbers.
-  if ((!match[2] && /^\d/.test(match[3])) || /^점(?:\s*[\])]|$)/.test(match[3]))
-    return null;
-  return { number: Number(match[1]), rest: match[3] };
+  return printedQuestionStart(line.text);
 }
 
 function mathSectionLabel(header: string) {
@@ -270,6 +308,17 @@ export function layoutPage(
       )
     : Math.min(height * 0.065, firstQuestionY - 3);
   const top = Math.max(fallbackTop, mastheadRule ? mastheadRule.y1 + 0.5 : 0);
+  // Some booklets enclose both columns with a bottom rule and print a running
+  // title below it. Match that furniture as a group, including raised page
+  // numerals, so the rule does not become the last ink in every capture.
+  const footerRule = twoColumns && mastheadRule ? geometry?.rules?.find(r => {
+    if (r.y1 < height * 0.85 || Math.abs(r.y2-r.y1) >= 0.7 ||
+        Math.abs(r.x1-mastheadRule.x1) > 3 || Math.abs(r.x2-mastheadRule.x2) > 3) return false;
+    const below = allLines.filter(line => line.y >= r.y1);
+    return below.length > 0 && below.every(line => line.y-r.y1 < height * 0.05 &&
+      line.x >= width * 0.22 && line.x+line.width <= width * 0.78) &&
+      /\d+면중|\d+쪽중/.test(below.map(line => line.text).join('').replace(/\s/g,''));
+  }) : undefined;
   const footer = allLines.find(
     (line) =>
       line.y > height * 0.88 &&
@@ -279,18 +328,25 @@ export function layoutPage(
   );
   // Text-item height ends at the baseline; leave room for descenders in the
   // final choices while stopping before the centered footer glyphs.
-  const bottom = footer ? Math.min(height * 0.96, footer.y - 2) : height * 0.96;
+  const bottom = Math.min(height * 0.96, footer ? footer.y - 2 : height, footerRule ? footerRule.y1 - 1 : height);
   const footerCaptureBottom = footerFrameTop(footer, width, geometry?.rules);
   const divider = twoColumns ? geometry?.rules?.filter(r => Math.abs(r.x2 - r.x1) < 0.7
     && r.y2 - r.y1 > height * 0.45
     && r.x1 > (gutter?.left ?? width * 0.46) && r.x1 < (gutter?.right ?? width * 0.54))
     .sort((a, b) => Math.abs(a.x1 - midpoint) - Math.abs(b.x1 - midpoint))[0] : undefined;
+  const candidateFrame = !twoColumns ? bookletFrame(geometry?.rules ?? [], width, height, markers[0]) : undefined;
+  const frame = candidateFrame && [...items.map(i => i.sourceBounds ?? i), ...(geometry?.images ?? [])].every(area => {
+    // A picture or a text glyph continuing outside the border has priority over cropping.
+    return area.y + area.height < top || area.y >= bottom || (area.x >= candidateFrame.left
+      && area.x + area.width <= candidateFrame.right && area.y >= candidateFrame.top
+      && area.y + area.height <= candidateFrame.bottom);
+  }) ? candidateFrame : undefined;
   const divisions = twoColumns
     ? [
         [Math.max(0,Math.min(...items.filter(i=>i.x<midpoint&&i.y>top&&i.y<bottom).map(i=>i.x))-8), gutter ? gutter.left+2 : midpoint],
         [gutter ? gutter.right-2 : midpoint + width * 0.006, Math.min(width,Math.max(...items.filter(i=>i.x>=midpoint&&i.y>top&&i.y<bottom).map(i=>i.x+i.width))+8)],
       ]
-    : [[width * 0.025, width * 0.975]];
+    : [[frame?.left ?? width * 0.025, frame?.right ?? width * 0.975]];
   const bodyItems: PageText[] = [];
   const columns = divisions.map(([left, right], column) => {
     let content = items.filter(
@@ -308,7 +364,9 @@ export function layoutPage(
     content = content.filter(i => !typeHeadings.some(line => i.y >= line.y-0.5
       && i.y+i.height <= line.y+line.height+0.5 && i.x >= line.x-0.5
       && i.x+i.width <= line.x+line.width+0.5));
-    const notice = lines.find(
+    const closing = lines.find((line, index) => index === lines.length - 1 && index > firstMarker
+      && line.y > height * 0.5 && /^(?:(?:제?\d+교시)?(?:문제|문항)(?:는|은)?여기까지입니다[.!。]?|[<〈]수고하셨습니다[.!。]?[>〉])$/.test(line.text.replace(/\s+/g, '')));
+    const notice = closing ?? lines.find(
       (line, index) =>
         line.y > height * 0.75 &&
         /^[＊*]?\s*확인\s*사항\s*$/.test(line.text) &&
@@ -325,12 +383,12 @@ export function layoutPage(
       && content.every(i => (i.sourceBounds ?? i).y + (i.sourceBounds ?? i).height + 1 < footerCaptureBottom)
       ? Math.min(end, footerCaptureBottom) : end;
     const materialBounds = materialColumnBounds(left, right, top, captureEnd,
-      twoColumns && column === 1 ? Math.max(midpoint, divider?.x1 ?? midpoint) + 0.5 : 0,
-      twoColumns && column === 0 ? Math.min(midpoint, divider?.x1 ?? midpoint) - 0.5 : width, geometry);
+      twoColumns && column === 1 ? Math.max(midpoint, divider?.x1 ?? midpoint) + 0.5 : frame?.left ?? 0,
+      twoColumns && column === 0 ? Math.min(midpoint, divider?.x1 ?? midpoint) - 0.5 : frame?.right ?? width, geometry);
     return {
       ...materialBounds,
-      top: Math.max(0, top),
-      bottom: captureEnd,
+      top: Math.max(frame?.top ?? 0, top),
+      bottom: Math.min(frame?.bottom ?? captureEnd, captureEnd),
       lines: linesFrom(content, column),
     };
   });

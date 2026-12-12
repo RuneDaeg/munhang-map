@@ -133,3 +133,18 @@ test('supplied history PDF: all material edges fit, without column bleed or page
     for (const n of [2, 5, 6, 14, 15]) assert.ok(observedChanges.includes(n), `q${n}: previously clipped right edge expanded`);
   } finally { await pdf.destroy(); }
 });
+test('a ruled two-column booklet excludes its printed footer and final greeting, keeping the preceding answer material', () => {
+  const line = (text, x, y, width = 160) => ({text, x, y, width, height: 10});
+  const items = [line('1. 첫 번째 서술형', 32, 120), line('2. 마지막 서술형', 330, 120),
+    line('쓰기 자료', 331, 360), line('마지막 조건이다.', 332, 632),
+    line('<수고하셨습니다.>', 334, 676), line('물 리 [전공 A] (8면 중 8면)', 225, 744, 155)];
+  const rules = [{x1:20, x2:580, y1:90, y2:90}, {x1:20,x2:580,y1:731,y2:731},
+    {x1:300,x2:300,y1:90,y2:731}];
+  const page = layoutPage(items,600,800,1,{rules});
+  const questions = locateQuestions([page]);
+  assert.deepEqual(questions.map(q => q.number), [1,2]);
+  assert.match(questions[1].text,/마지막 조건/);
+  assert.doesNotMatch(questions[1].text,/전공 A|수고하셨습니다/);
+  for (const question of questions) for (const {box:[, y,, h]} of question.regions)
+    assert.ok((y+h)*800 < 731);
+});

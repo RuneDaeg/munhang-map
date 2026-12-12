@@ -23,6 +23,43 @@ const variants = input => [input, input.toReversed(), input.map(r => ({ ...r,
   width: r.width * 2, height: r.height * 2,
 }))];
 
+test('two printed italic factors share font style but only the last factor owns its exponent', () => {
+  const styled = (letters, x, y, width) => run(letters, x, y, 11, width, {
+    sourceMathLatex: '\\mathit{' + letters + '}',
+  });
+  const expression = [styled('Kv', 20, 40, 14), run('3', 34.3, 34.8, 7, 4)];
+  const definitions = [styled('K', 15, 70, 7), styled('v', 45, 70, 6)];
+  for (const input of variants([...expression, ...definitions])) {
+    const power = check(input).items.find(r => r.text.includes('^')).text;
+    assert.equal(power, '$\\mathit{K}\\mathit{v}^{3}$');
+    assert.match(katex.renderToString(power.slice(1,-1), {output:'mathml'}), /<mi>K<\/mi><msup><mi>v<\/mi>/);
+  }
+  assert.equal(text(check(expression)), '$\\mathit{Kv}^{3}$');
+  const upright = { ...expression[0], sourceMathLatex: '\\mathrm{Kv}' };
+  assert.match(text(check([upright, expression[1], ...definitions])), /\\mathrm\{Kv\}\^\{3\}/);
+});
+
+test('printed equals spacing joins an equation without combining table cells or prose', () => {
+  const rows = [run('v', 20, 40, 10, 5, {sourceMathLatex:'\\mathit{v}'}),
+    run('=', 29.8, 40, 10, 6), run('w', 40.6, 40, 10, 5, {sourceMathLatex:'\\mathit{w}'})];
+  for (const input of variants(rows)) assert.equal(text(check(input)), '$\\mathit{v}=\\mathit{w}$');
+  assert.equal(check(rows, [{x1:27.2,x2:27.2,y1:10,y2:80}]).items.length, 2);
+  assert.equal(check([rows[0], prose('또는',25.2,40,3), ...rows.slice(1)]).items.length, 3);
+  assert.equal(check([{...rows[0],x:14}, ...rows.slice(1)]).items.length, 2);
+});
+
+test('matched stretched fences own a closing bracket printed together with a relation', () => {
+  const rows = [run('[',20,40,14,4),run('u,v',24.5,40.7,11,12),
+    run('] = − iℏ',37,40,14,32),prose('이다.',70,40,15)];
+  for (const input of variants(rows)) {
+    const items = check(input).items.sort((a,b)=>a.x-b.x);
+    assert.deepEqual(items.map(r => r.text), ['$\\left[u,v\\right] = − iℏ$', '이다.']);
+  }
+  const events = input => check(input).events.filter(e => e.kind === 'delimitedExpression');
+  assert.equal(events(rows.slice(1)).length,0);
+  assert.equal(events([rows[0],prose('메모',24.5,40.7,12),...rows.slice(2)]).length,0);
+});
+
 test('grouped lower limits retain their operator identity despite styled source runs', () => {
   for (const input of variants([run('lim', 20, 30, 12, 17, { sourceMathLatex: '\\mathrm{lim}' }),
     run('x → 2', 20, 37, 7, 17, { sourceMathLatex: '\\mathit{x} → 2' })])) {
@@ -131,6 +168,22 @@ test('set-builder braces and their stretched separator retain the operands readi
   }
 });
 
+test('an inline set-builder owns its separator and the printed punctuation between math constraints', () => {
+  const row = [run('{', 10, 39.5, 12, 6), run('u', 16.5, 40, 12, 6),
+    run('|', 27, 39.5, 12, 2.4), run('u>1', 33.8, 40, 12, 18),
+    prose(',', 53.7, 40.2, 3), run('u≠2', 62, 40, 12, 18), run('}', 80.2, 39.5, 12, 6)];
+  for (const input of variants(row)) {
+    const eq = check(input).items;
+    assert.equal(eq.length, 1);
+    assert.equal(eq[0].text.replace(/\s/g,''), String.raw`$\left\{u|u>1,u≠2\right\}$`);
+  }
+  const setEvents = (items,rules) => check(items,rules).events.filter(e => e.kind === 'delimitedExpression');
+  assert.equal(setEvents(row.filter(r => r.text !== '|')).length, 0);
+  assert.equal(setEvents(row.map(r => r.text === ',' ? {...r,text:'이고'} : r)).length, 0);
+  assert.equal(setEvents(row.map(r => r.x >= 62 ? {...r,x:r.x+25} : r)).length, 0);
+  assert.equal(setEvents(row,[{x1:57,x2:57,y1:10,y2:80}]).length, 0);
+});
+
 test('a printed prime follows its geometric label or derivative, never a remote label, row or cell', () => {
   const geometric = [run('FF', 20, 40, 11, 12, { sourceMathLatex: '\\mathrm{FF}' }),
     run('′', 32.1, 40.7, 11, 3, { equation: false }), prose('의 길이는?', 38, 40, 40)];
@@ -184,4 +237,54 @@ test('supplied math source: all pages retain audited compound scripts, operator 
     assert.ok(pages[19].includes("AF'"));
     assert.ok(pages[19].includes("∠APF'"));
   } finally { await pdf.destroy(); }
+});
+
+test('an equation accent owns the aligned variable inside powers and subscripts', () => {
+  for (const rows of variants([
+    run('ˆ', 20, 26.5, 10, 7), run('p', 20.4, 30, 10, 5),
+    run('2', 25.6, 24.8, 6.8, 3), run('+', 29, 30),
+    run('˙', 35, 26.5, 10, 6), run('θ', 35.8, 30, 10, 5),
+  ])) {
+    assert.equal(text(check(rows)), '$\\hat{p}^{2}+\\dot{θ}$');
+  }
+  for (const rows of variants([
+    run('E', 20, 40, 10, 6.5), run('─', 26.8, 41.8, 6.8, 4, { mathRole: 'fractionBar' }),
+    run('ν', 26.8, 43.5, 6.8, 4),
+  ])) assert.equal(text(check(rows)), '$E_{\\overline{ν}}$');
+  const unrelated = check([run('ˆ', 23, 26.5, 10, 5), run('p', 20, 30, 10, 4)]);
+  assert.equal(unrelated.events.some(event => event.kind === 'operatorAccent'), false);
+  const fraction = [run('─', 22, 40, 10, 5, { mathRole: 'fractionBar' }),
+    run('α', 22, 30), run('γ', 22, 43.5)];
+  assert.equal(text(check(fraction)), '$\\frac{α}{γ}$');
+});
+
+test('stacked square brackets retain a fraction argument and leave a lone vertical stroke alone', () => {
+  const input = [
+    run('⎡', 20, 22, 10, 5), run('|', 20, 27, 11, 5), run('⎣', 20, 36, 10, 5),
+    run('─', 26, 32.2, 10, 7, {mathRole:'fractionBar'}), run('3', 27, 22.4), run('2', 27, 35.5),
+    run('⎤', 34, 22, 10, 5), run('⎥', 34, 27, 11, 5), run('⎦', 34, 36, 10, 5),
+  ];
+  for (const rows of variants(input)) {
+    const result = check(rows);
+    assert.equal(text(result), '$\\left[\\frac{3}{2}\\right]$');
+    assert.equal(result.events.filter(e => e.kind === 'stackedBracket').length, 2);
+  }
+  const incomplete = check(input.filter(r => r.text !== '⎡'));
+  assert.ok(incomplete.items.some(r => r.text.includes('|')));
+  assert.equal(incomplete.events.filter(e => e.kind === 'stackedBracket').length, 1);
+});
+
+test('joining named functions with a following Latin atom preserves a TeX command boundary', () => {
+  assert.equal(text(check([run('cos', 20, 30, 10, 12), run('A', 32, 30)])), '$\\cos A$');
+  assert.equal(text(check([run('cos A', 20, 30, 10, 18, {sourceMathLatex:'\\mathrm{cos}A'})])), '$\\cos A$');
+});
+
+test('matching full-width expectation brackets enclose an adjacent equation and exclude prose', () => {
+  const open = prose('〈', 20, 30, 11), close = prose('〉', 34, 30, 11);
+  const input = [open, run('ˆ', 28.8, 27, 10, 6), run('x', 29, 30), close];
+  for (const rows of variants(input)) {
+    assert.equal(text(check(rows)), '$\\left\\langle \\hat{x}\\right\\rangle$');
+  }
+  const proseOnly = check([open, prose('글', 30, 30, 5), close]);
+  assert.equal(proseOnly.events.length, 0);
 });

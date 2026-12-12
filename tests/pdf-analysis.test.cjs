@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { layoutPage, locateQuestions } = require('../lib/pdf-layout.ts');
+const { layoutPage, locateQuestions, printedQuestionStart } = require('../lib/pdf-layout.ts');
 const { detectExamSubject } = require('../lib/exam-subject.ts');
 const { classifyQuestion, parseStandardsCsv } = require('../lib/pdf-analysis.ts');
 const { createDocxBytes, createHwpxBytesFromTemplate } = require('../lib/document-export.ts');
@@ -12,6 +12,66 @@ const { enhanceQuestionsWithVision } = require('../lib/vision-recognition.ts');
 const catalog = parseStandardsCsv(fs.readFileSync(path.join(__dirname, '../public/data/achievement-standards.csv'), 'utf8'));
 const line = (text, x, y, width = 230) => ({ text, x, y, width, height: 12 });
 const blankQuestion = { number: 1, type: 'test', text: 'X로 가장 적절한 것은?', standardCode: '', standard: '', confidence: 0, domain: '' };
+
+test('a styled printed numeral is metadata and the following stem retains its emphasis', () => {
+  assert.deepEqual(printedQuestionStart('<b>12.</b> <u>밑줄</u> 친 부분은?'), {number:12, rest:'<u>밑줄</u> 친 부분은?'});
+  assert.deepEqual(printedQuestionStart('<b><u>4.</u> 다음</b> 문제'), {number:4, rest:'<b>다음</b> 문제'});
+  assert.deepEqual(printedQuestionStart('<b><u>【문제 3】</u></b> 발문'), {number:3, rest:'발문'});
+  assert.equal(printedQuestionStart('<b>1.</b>25 m인 물체'), null);
+});
+
+test('framed single-column booklets split boxed headings and skip the unnumbered cover', () => {
+  const cover = layoutPage([line('시험지 유의 사항', 100, 95), line('① 답안 작성', 70, 250)], 600, 800, 1);
+  const rules = [
+    {x1:50,y1:65,x2:550,y2:65}, {x1:50,y1:730,x2:550,y2:730},
+    {x1:50,y1:65,x2:50,y2:730}, {x1:550,y1:65,x2:550,y2:730},
+  ];
+  const items = [line('【', 65, 83, 8), line('문 제', 73, 83, 20), line('1 8', 93, 83, 14),
+    line('】', 107, 83, 7), line('물체가 이동한다.', 114, 83, 400),
+    line('거리 1.25 m, [2점]', 75, 150), line('① A ② B ③ C ④ D ⑤ E', 70, 265, 445),
+    line('【문제 1 9】 두 번째 발문', 65, 370, 460), line('앞에서 다룬 【문제18】을 참고한다.', 65, 415, 448),
+    line('① F ② G ③ H ④ I ⑤ J', 70, 600, 435), line('2/2', 295, 760, 15)];
+  const page = layoutPage(items, 600, 800, 2, {rules});
+  const result = locateQuestions([cover, page]);
+  assert.deepEqual(result.map(q => q.number), [18,19]);
+  for (const q of result) {
+    assert.deepEqual(q.regions.map(r => r.page), [2]);
+    assert.equal((q.text.match(/[①②③④⑤]/g) ?? []).join(''), '①②③④⑤');
+    const [x,,w] = q.regions[0].box;
+    assert.ok(x*600 > 50 && (x+w)*600 < 550, 'capture excludes the page border');
+    assert.doesNotMatch(q.text, /시험지 유의 사항|2\/2/);
+  }
+  assert.match(result[0].text, /^물체가 이동/);
+  assert.match(result[1].text, /앞에서 다룬 【문제18】/);
+  const open = layoutPage(items, 600, 800, 2, {rules:rules.slice(0,3)});
+  assert.equal(open.columns[0].left, 15, 'an open line drawing cannot crop the page');
+  const crossing = layoutPage(items, 600, 800, 2, {rules, images:[{x:45,y:120,width:55,height:80}]});
+  assert.ok(crossing.columns[0].left < 45, 'retain a picture that crosses a printed border');
+});
+
+test('adjacent prose glyphs join across Type 3 subsets only with matching position and no source space', () => {
+  const { extractPositionedText } = require('../lib/pdf-text.ts');
+  const { structureQuestionRegion } = require('../lib/pdf-structures.ts');
+  const native = (str, x, width, fontName='f1', y=650) => ({str,fontName,width,transform:[10,0,0,10,x,y]});
+  const source = [native('한',20,10),native(' ',30,4),native('사',34,10),native('람',43.9,10,'f2'),native('이',54,10),
+    native('9',70,5),native('0',75,5,'f2'),native('k',84,6),native('m/',90,10,'f2'),native('h',100,5),
+    native('next',110,20),native(' ',130,0),native('word',130,20),native(' ',150,0),native('f',150,5),
+    native('1',155,4,'f1',646)];
+  const { items } = extractPositionedText(source,[1,0,0,-1,0,800],{fnArray:[],argsArray:[]},{},()=>({name:'Type3'}));
+  const structured = structureQuestionRegion(items,[],[0,0,1,1],600,800);
+  assert.match(structured.text, /한 사람이 90 km\/h next word f/);
+  assert.doesNotMatch(structured.text, /f1/);
+  assert.equal(items.filter(i => i.continuationOfX !== undefined).length, 5);
+});
+
+test('touching Hangul across different font names retains zero-advance word boundaries', () => {
+  const { extractPositionedText } = require('../lib/pdf-text.ts');
+  const native = (str, x, width, fontName) => ({str, width, fontName, transform:[10,0,0,10,x,650]});
+  const source = [native('낮',20,10,'f1'),native('아진다',30,30,'f2'),native('다른',61.1,20,'f1'),
+    native(' ',81.1,0,'f1'),native('단어',81.1,20,'f2')];
+  const { items } = extractPositionedText(source,[1,0,0,-1,0,800],{fnArray:[],argsArray:[]},{},id=>({name:id}));
+  assert.deepEqual(items.map(i => i.continuationOfX), [undefined,20,undefined,undefined]);
+});
 
 test('two columns keep both stems, figure space, choices and the next question separate', () => {
   const page = layoutPage([

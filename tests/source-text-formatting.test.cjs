@@ -74,6 +74,31 @@ test('PDF underline offsets include descenders and complete math, excluding box 
   }
 });
 
+test('an underline starting inside a prose run preserves only the painted suffix', () => {
+  const text = '선택한 답', glyphs = Array.from(text, unicode => ({ unicode, width: 1000 }));
+  const source = [{text,x:20,y:90,width:50,height:10,baseline:100,fontName:'font'}];
+  const operators = {fnArray:[1,2,3],argsArray:[['font',10],[1,0,0,1,20,100],[glyphs]]};
+  const ops = {setFont:1,setTextMatrix:2,showText:3};
+  const mark = [{x1:60,y1:103,x2:70,y2:103}];
+  const styled = inferPdfTextStyles(source,mark,operators,ops,[1,0,0,1,0,0],()=>({}));
+  assert.deepEqual(styled.map(i=>[i.text,!!i.underline]), [['선택한',false],['답',true]]);
+  const closed = [...mark,{x1:60,y1:60,x2:60,y2:103},{x1:70,y1:60,x2:70,y2:103}];
+  assert.ok(inferPdfTextStyles(source,closed,operators,ops,[1,0,0,1,0,0],()=>({})).every(i=>!i.underline));
+});
+
+test('a mixed sentence can lower its underline to the fraction bottom without underlining the reference or unrelated drawing', () => {
+  const row = (text,x,width) => ({text,x,y:20,width,height:10,baseline:30});
+  const items = [row('㉠',0,9),row('측정값을',11,27),
+    {...row('$a/b$',41,13),equation:true,sourceBounds:{x:41,y:13,width:13,height:24}},
+    row('로 계산',57,25)];
+  const line = (x1,x2,y=39) => ({x1,y1:y,x2,y2:y});
+  assert.deepEqual(inferPdfMathUnderlines(items,[line(11,82)]).map(i=>!!i.underline),[false,true,true,true]);
+  for (const rules of [[line(41,54)], [line(11,98)], [line(11,82,30)],
+    [line(11,82),{x1:11,y1:10,x2:11,y2:39},{x1:82,y1:10,x2:82,y2:39}]]) {
+    assert.ok(inferPdfMathUnderlines(items,rules).every(i=>!i.underline));
+  }
+});
+
 test('fresh mocked recognition retains PDF style spans in both question and assessment text', async (t) => {
   const previous = global.fetch;
   t.after(() => { global.fetch = previous; });

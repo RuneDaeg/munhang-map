@@ -197,8 +197,9 @@ export function createDocxBytes(title: string, questions: AnalyzedQuestion[], op
   let nextPictureId = 1;
   const contents = questions.map((question, index) => {
     try {
-      return docxQuestionContent(question.text, 9400, hasHwpxIdentity(question) ? (id, width) => {
-        const image = images.sourceByQuestion.get(index)!.get(id)!;
+      const inlineImages = images.sourceByQuestion.get(index);
+      return docxQuestionContent(question.text, 9400, inlineImages ? (id, width) => {
+        const image = inlineImages.get(id)!;
         return docxImageRun(`rIdImage${image.itemId}`, nextPictureId++, image, width);
       } : undefined);
     }
@@ -268,7 +269,7 @@ export function createHwpxBytesFromTemplate(title: string, questions: AnalyzedQu
     .replace('name="creator" content="text"', 'name="creator" content="문항맵"')
     .replace('name="lastsaveby" content="text"', 'name="lastsaveby" content="문항맵"')
     .replace('</opf:manifest>', `${imageManifest}</opf:manifest>`);
-  const preview = [title, `문항 ${questions.length}개 · 성취기준별 자동 분류`, ...questions.flatMap((question) => [`${questionLabel(question)} 문항`, unformattedText(questionPlainText(question.text)), ...(options.includeAnswers && answerText(question) ? [`정답: ${answerText(question)}`] : []), question.standardCode, question.standard, question.questionCaptures?.length ? '[문항 전체 원문 캡처 포함]' : question.sourceImages?.length ? '[HWPX 삽입 그림 포함 · 원문 페이지 캡처 아님]' : question.figureImage ? '[문항 그림자료 포함]' : '']), '성취기준 출처: pblsketch/worksheet-grab'].join('\n');
+  const preview = [title, `문항 ${questions.length}개 · 성취기준별 자동 분류`, ...questions.flatMap((question) => [`${questionLabel(question)} 문항`, unformattedText(questionPlainText(question.text)), ...(options.includeAnswers && answerText(question) ? [`정답: ${answerText(question)}`] : []), question.standardCode, question.standard, question.questionCaptures?.length ? '[문항 전체 원문 캡처 포함]' : question.sourceImages?.length ? (hasHwpxIdentity(question) ? '[HWPX 삽입 그림 포함 · 원문 페이지 캡처 아님]' : '[PDF 삽입 그림 포함]') : question.figureImage ? '[문항 그림자료 포함]' : '']), '성취기준 출처: pblsketch/worksheet-grab'].join('\n');
   const replacements = new Map<string, Uint8Array>([
     ['Contents/header.xml', encoder.encode(tableStyles.header)],
     ['Contents/section0.xml', encoder.encode(section)],
@@ -293,9 +294,9 @@ function makeHwpxSection(base: string, title: string, questions: AnalyzedQuestio
   for (const [index, question] of questions.entries()) {
     parts.push(paragraph(`${questionLabel(question)} 문항`, '6'));
     if (question.sourceFileName) parts.push(paragraph(`원본: ${question.sourceFileName} · ${questionLabel(question)}`, '2'));
-    const sourceImage = (imageId: string) => images.sourceByQuestion.get(index)!.get(imageId)!;
+    const inlineImages = images.sourceByQuestion.get(index);
     const contentParagraph = (text: string, charPr = '0', availableWidth = 40000, keepNext = false) => {
-      if (!hasHwpxIdentity(question) || !referencedSourceImageIds(text).size) return paragraph(text, charPr, keepNext);
+      if (!inlineImages || !referencedSourceImageIds(text).size) return paragraph(text, charPr, keepNext);
       // Validate the whole paragraph before textRuns/image splitting. A rich
       // text boundary inside $...$ must not hide a malformed partial equation.
       if (hasUnbalancedMathDelimiters(text) && /(?<!\\)\$(?=[A-Za-z\\{]|[^$\n]*[_^\\])/.test(text)) {
@@ -306,13 +307,13 @@ function makeHwpxSection(base: string, title: string, questions: AnalyzedQuestio
       }
       const paragraphId = id++;
       const runs = textRuns(text).map(run => splitSourceImageMarkers(run.text).map(piece => {
-        if (piece.kind === 'image') return hwpxImageRun(sourceImage(piece.id), id++, id++, availableWidth);
+        if (piece.kind === 'image') return hwpxImageRun(inlineImages.get(piece.id)!, id++, id++, availableWidth);
         const styled = `${run.bold ? '<b>' : ''}${run.underline ? '<u>' : ''}${piece.text}${run.underline ? '</u>' : ''}${run.bold ? '</b>' : ''}`;
         return tableStyles.runs(styled, charPr, () => id++);
       }).join('')).join('');
       return `<hp:p id="${paragraphId}" paraPrIDRef="${keepNext ? tableStyles.keepNextParaPr : '0'}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">${runs}</hp:p>`;
     };
-    try { parts.push(hwpxQuestionContent(question.text, { ...tableStyles, paragraph: contentParagraph, nextId: () => id++, imageSize: hasHwpxIdentity(question) ? (imageId, width) => inlineImageSize(sourceImage(imageId), width, 75, 56000) : undefined })); }
+    try { parts.push(hwpxQuestionContent(question.text, { ...tableStyles, paragraph: contentParagraph, nextId: () => id++, imageSize: inlineImages ? (imageId, width) => inlineImageSize(inlineImages.get(imageId)!, width, 75, 56000) : undefined })); }
     catch (error) { throw new Error(`${questionLabel(question)} 문항: ${error instanceof Error ? error.message : 'HWPX 수식 변환에 실패했습니다.'}`); }
     // Answers are literal text, never interpreted as LaTeX, tables or markup.
     if (options.includeAnswers && answerText(question)) parts.push(`<hp:p id="${id++}" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>${xml(`정답: ${answerText(question)}`)}</hp:t></hp:run></hp:p>`);
@@ -356,31 +357,37 @@ function collectPageImages(questions: AnalyzedQuestion[]) {
   questions.forEach((question, index) => {
     if (question.sourceFormat === 'hwpx' && !hasHwpxIdentity(question)) throw new Error(`${questionLabel(question)} HWPX 원본 정보가 올바르지 않습니다.`);
     const sources = question.questionCaptures?.length ? question.questionCaptures.map((capture) => capture.image) : question.figureImage ? [question.figureImage] : [];
-    sources.push(...(question.visualChoices??[]).map(choice=>choice.image));
     const embedded: EmbeddedPageImage[] = [];
     for (const source of sources) {
       const image = embed(source);
       if (!image) continue;
-      const choice=question.visualChoices?.find(choice=>choice.image===source);
-      embedded.push(choice ? { ...image, label: `${choice.label} 원본 그림 선택지` } : image);
+      embedded.push(image);
     }
+    for (const choice of question.visualChoices ?? []) {
+      const image = embed(choice.image);
+      if (image) embedded.push({ ...image, label: `${choice.label} 원본 그림 선택지` });
+    }
+    byQuestion.set(index, embedded);
+    // Older PDF reviews have no collection of inline pictures. Preserve any
+    // marker-looking prose in them. HWPX markers always require an image.
+    if (!hasHwpxIdentity(question) && question.sourceImages === undefined) return;
     try {
-      const referenced = hasHwpxIdentity(question) ? referencedSourceImageIds(question.text) : new Set<string>();
-      const sourceImages = hasHwpxIdentity(question) ? readSourceImages(question.sourceImages || []) : [];
+      const format = hasHwpxIdentity(question) ? 'HWPX' : 'PDF';
+      const referenced = referencedSourceImageIds(question.text);
+      const sourceImages = readSourceImages(question.sourceImages ?? [], format);
       const scoped = new Map<string, EmbeddedPageImage>();
       for (const source of sourceImages) {
         const image = embed(source.image)!;
         scoped.set(source.id, image);
         // Older reviews and hand-edited text can lack location markers. Keep
         // those images exactly once, explicitly labelled, instead of losing them.
-        if (!referenced.has(source.id)) embedded.push({ ...image, label: `HWPX 삽입 그림 · 삽입 위치 미확인 (${source.id})` });
+        if (!referenced.has(source.id)) embedded.push({ ...image, label: `${format} 삽입 그림 · 삽입 위치 미확인 (${source.id})` });
       }
-      for (const imageId of referenced) if (!scoped.has(imageId)) throw new Error(`삽입 그림 ${imageId}의 이미지 데이터가 없습니다. 원본 HWPX 또는 검토 파일을 다시 확인해 주세요.`);
+      for (const imageId of referenced) if (!scoped.has(imageId)) throw new Error(`삽입 그림 ${imageId}의 이미지 데이터가 없습니다. 원본 ${format} 또는 검토 파일을 다시 확인해 주세요.`);
       sourceByQuestion.set(index, scoped);
     } catch (error) {
       throw new Error(`${questionLabel(question)} 문항: ${error instanceof Error ? error.message : '삽입 그림을 읽을 수 없습니다.'}`);
     }
-    byQuestion.set(index, embedded);
   });
   return { unique, byQuestion, sourceByQuestion };
 }

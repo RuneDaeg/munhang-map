@@ -32,16 +32,16 @@ export function sourceBasename(value: string): string {
 }
 
 /** Reject remote/SVG images and bound memory before copying untrusted metadata. */
-export function readSourceImages(value: unknown): NonNullable<AnalyzedQuestion['sourceImages']> {
-  if (!Array.isArray(value) || value.length > 40) throw new Error('HWPX 삽입 그림 목록이 올바르지 않습니다.');
+export function readSourceImages(value: unknown, format: 'PDF' | 'HWPX' = 'HWPX'): NonNullable<AnalyzedQuestion['sourceImages']> {
+  if (!Array.isArray(value) || value.length > 40) throw new Error(`${format} 삽입 그림 목록이 올바르지 않습니다.`);
   let total = 0;
   const seen = new Set<string>();
   return value.map((item) => {
     if (!item || typeof item.id !== 'string' || !/^[A-Za-z0-9_.-]{1,100}$/.test(item.id) || item.id === '.' || item.id === '..' || seen.has(item.id)
       || typeof item.image !== 'string' || item.image.length > 15_000_000 || !/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(item.image)
-      || item.image.slice(item.image.indexOf(',') + 1).length % 4) throw new Error('HWPX 삽입 그림 정보가 올바르지 않습니다.');
+      || item.image.slice(item.image.indexOf(',') + 1).length % 4) throw new Error(`${format} 삽입 그림 정보가 올바르지 않습니다.`);
     total += item.image.length;
-    if (total > 40_000_000) throw new Error('HWPX 삽입 그림은 문항당 40MB 이하로 저장해 주세요.');
+    if (total > 40_000_000) throw new Error(`${format} 삽입 그림은 문항당 40MB 이하로 저장해 주세요.`);
     seen.add(item.id);
     return { id: item.id, image: item.image, ...(typeof item.label === 'string' ? { label: item.label.slice(0, 200) } : {}) };
   });
@@ -60,6 +60,8 @@ export function readQuestionContext(
     result.explanation = value.explanation;
   }
   if (value.sourceFormat === 'pdf') result.sourceFormat = 'pdf';
+  if ((value.sourceFormat === 'pdf' || value.sourceFormat === undefined) && value.sourceImages !== undefined)
+    result.sourceImages = readSourceImages(value.sourceImages, 'PDF');
   if (hasHwpxIdentity(value)) {
     result.sourceFormat = 'hwpx';
     result.sourceFingerprint = value.sourceFingerprint as string;

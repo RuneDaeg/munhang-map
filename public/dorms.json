@@ -1,0 +1,69 @@
+{
+  "$comment": "dorms-check provenance",
+  "version": 1,
+  "generator": "dorms-check 0.8.2",
+  "provenanceId": "f1d125bdcdd5440f",
+  "app": {
+    "name": "문항맵(Munhang-map)",
+    "dormsUrl": "https://dorms.school/apps/adf5bd62-4678-4343-b55d-3e70e02e3b1a"
+  },
+  "creator": {
+    "displayName": "Rune"
+  },
+  "usage": {
+    "adaptation": "allowed",
+    "permissions": {
+      "useAsIs": "allowed",
+      "shareDormsLink": "allowed",
+      "shareOriginalLink": "allowed",
+      "screenshotsWithAttribution": "allowed",
+      "downloadPrint": "allowed",
+      "modify": "allowed",
+      "sourceReuse": "allowed",
+      "redistribute": "allowed",
+      "commercialUse": "prohibited",
+      "uploadPrivateAssetsToAI": "permission_required",
+      "aiTrainingOrClone": "allowed",
+      "research": "allowed"
+    },
+    "preset": "custom",
+    "attributionRequired": true,
+    "sourceLine": "제작: Rune · 원본: DoRms 앱 페이지",
+    "usagePage": "usage.html",
+    "versionLabel": "1",
+    "customClauses": [
+      "옆그레이드 마구마구 부탁드립니다!"
+    ]
+  },
+  "notice": {
+    "ko": [
+      "문항맵(Munhang-map)의 제작·권리자는 Rune이며 위 이용 항목은 도름스 안내 버전 1에 기재되어 있습니다.",
+      "먼저 허락이 필요한 항목은 도름스 앱 페이지에서 Rune에게 쪽지로 문의해 주세요.",
+      "공개한 문항맵 소스코드의 MIT 라이선스에는 소프트웨어의 이용·수정·배포·판매 허용과 저작권·허가 고지 보존 조건이 명시되어 있습니다. 시험지와 제3자 자료에는 각각의 이용 조건이 적용됩니다.",
+      "이 고지는 제작자가 게시한 이용 범위와 관련 조문을 안내합니다. 개별 이용의 적법성이나 침해 여부에 대한 법적 결론을 대신 내리지 않습니다."
+    ]
+  },
+  "legal": [
+    {
+      "article": "제12조",
+      "title": "성명표시권",
+      "url": "https://www.law.go.kr/법령/저작권법/제12조"
+    },
+    {
+      "article": "제16조",
+      "title": "복제권",
+      "url": "https://www.law.go.kr/법령/저작권법/제16조"
+    },
+    {
+      "article": "제22조",
+      "title": "2차적저작물작성권",
+      "url": "https://www.law.go.kr/법령/저작권법/제22조"
+    },
+    {
+      "article": "제37조",
+      "title": "출처의 명시",
+      "url": "https://www.law.go.kr/법령/저작권법/제37조"
+    }
+  ],
+  "policyVersion": "2026-12-12.1"
+}

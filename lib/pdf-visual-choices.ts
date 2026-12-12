@@ -1,7 +1,7 @@
 import type { CaptureBox, PageText } from './pdf-layout';
 
 type Area = { x: number; y: number; width: number; height: number };
-export type PdfImageArea = Area & { id: string };
+export type PdfImageArea = Area & { id: string; ink?: Area };
 type Operators = { fnArray: number[]; argsArray: unknown[][] };
 const mul = (a: number[], b: number[]) => [
   a[0] * b[0] + a[2] * b[1],
@@ -17,6 +17,7 @@ export function pdfImageAreas(
   list: Operators,
   ops: Record<string, number>,
   viewport: number[],
+  readInk?: (source: unknown, matrix: number[]) => Area | undefined,
 ): PdfImageArea[] {
   let matrix = [...viewport];
   const stack: number[][] = [],
@@ -41,12 +42,14 @@ export function pdfImageAreas(
       ]);
       const x = Math.min(...points.map((p) => p[0])),
         y = Math.min(...points.map((p) => p[1]));
+      const ink = readInk?.(args[0], matrix);
       result.push({
         id: typeof args[0] === 'string' ? args[0] : `inline-${index}`,
         x,
         y,
         width: Math.max(...points.map((p) => p[0])) - x,
         height: Math.max(...points.map((p) => p[1])) - y,
+        ...(ink ? { ink } : {}),
       });
     }
   });

@@ -21,6 +21,17 @@ test('a blank box inside a first-row formula is not a merged-header column bound
   assert.match(table.rows[0][1],/2CuO \+ C → 2Cu \+/);assert.match(table.rows[0][1],/㉠/);
 });
 
+test('a lone Korean sentence ending rejoins only a full line at the same margin', () => {
+  const result = (previous, next) => structureQuestionRegion([previous,next],[],[0,0,1,1],200,200).text;
+  const full = item('그림과 같이 공을 던진',8,25,182);
+  const end = item('다 .',8,41,13);
+  assert.equal(result(full,end),'그림과 같이 공을 던진다.');
+  assert.match(result({...full,width:120},end),/던진\n다/);
+  assert.match(result(full,{...end,x:32}),/던진\n다/);
+  assert.match(result(full,{...end,y:70}),/던진\n다/);
+  assert.match(result({...full,text:'다음 물음에 답하시오.'},end),/\.\n다/);
+});
+
 test('painted rules respect transforms; clipping and unpainted rectangles are ignored', () => {
   const ops = {
     save: 1,
@@ -144,6 +155,33 @@ test('a short boxed Korean phrase survives without promoting sparse diagram labe
   const rules=[rule(20,20,20,40),rule(100,20,100,40),rule(20,20,100,20),rule(20,40,100,40)];
   assert.equal(detectPdfStructures([item('옥패 한 쌍',27,25,60)],rules)[0].kind,'box');
   assert.equal(detectPdfStructures([item('A B C',27,25,60)],rules).length,0);
+});
+
+test('an aligned equals sign can introduce a parenthesized answer blank on a continuation line', () => {
+  const rules = [rule(56,30,56,44),rule(92,30,92,44),rule(56,30,92,30),rule(56,44,92,44)];
+  const label = [item('(',62,31,4),item('다',66,31,10),item(')',76,31,4)];
+  const inline = equals => detectPdfStructures([equals,...label], rules)[0]?.inlineContent;
+  assert.equal(inline(item('=',44,31,8)), '$\\boxed{\\text{(다)}}$');
+  assert.equal(inline(item('=',22,31,8)), undefined);
+  assert.equal(inline(item('=',44,5,8)), undefined);
+});
+
+test('overlay labels belong to a measured diagram while options, prose and tabular values stay independent', () => {
+  const image = {x:30,y:35,width:100,height:75};
+  const render = (items, images=[image]) => structureQuestionRegion(items,[],[0,0,1,1],180,180,[],images).text;
+  const title = item('삼각형 ABC의 넓이는?',12,9,130);
+  const options = item('① 5 ② 6 ③ 7 ④ 8 ⑤ 9',12,134,120);
+  const triangle = [title,item('A',76,26,7),item('B',25,98,7),item('C',127,99,7),options];
+  assert.match(render(triangle), /넓이는\?\n\[그림: A \/ B, C\]\n① 5 ② 6 ③ 7 ④ 8 ⑤ 9/);
+  assert.doesNotMatch(render(triangle, []), /\[그림:/);
+  assert.doesNotMatch(render([...triangle,item('거리와 속력',40,65,55)]), /\[그림:/);
+  assert.doesNotMatch(render([...triangle,item('②',60,65,6)]), /\[그림:/);
+  const table = [item('삼각형 ABCD에서 주어진 값',10,8,155),item('A',45,45,7),item('B',104,45,7),
+    item('C',45,85,7),item('D',104,85,7),options];
+  assert.doesNotMatch(render(table), /\[그림:/);
+  const graph = [item('함수의 그래프를 보자.',10,8,110),item('y',70,35,7),item('O',55,80,8),
+    item('x',124,79,7),item('2',101,95,8),options];
+  assert.match(render(graph), /\[그림: y \/ O, x \/ 2\]/);
 });
 test('AI reread cannot discard boxes or table headers; a missing header alone is repaired', () => {
   const source =
