@@ -3,6 +3,7 @@ import { detectExamSubject, type ExamSubject } from './exam-subject';
 import type { QuestionCapture } from './question-capture';
 import { createPdfCaptureRenderer, pdfCanvasSize } from './pdf-capture-renderer';
 import type { PDFPageProxy } from 'pdfjs-dist';
+import { pdfCMapOptions } from './pdf-resources';
 import { pdfRules, structureQuestionRegion, type Rule } from './pdf-structures';
 import { countUnresolvedGlyphs, extractPositionedText } from './pdf-text';
 import { pdfImageAreas, locateVisualChoices, type PdfImageArea } from './pdf-visual-choices';
@@ -110,7 +111,7 @@ export async function analyzePdf(file: File, onProgress?: (page: number, total: 
   const source = new Uint8Array(await file.arrayBuffer());
   // Retain embedded glyph data for outline verification; never persist it.
   // PDF.js otherwise releases font.data immediately after binding the font.
-  const pdf = await pdfjs.getDocument({ data: source, fontExtraProperties: true }).promise;
+  const pdf = await pdfjs.getDocument({ data: source, ...pdfCMapOptions, fontExtraProperties: true }).promise;
   const captureRenderer = createPdfCaptureRenderer(pdf);
   const pages: PageLayout[] = [];
   const geometry: Array<{ items: PageText[]; rules: Rule[]; images:PdfImageArea[]; rasterStructures:PdfStructure[]; mathWarnings:Array<{x:number;y:number}> }> = [];

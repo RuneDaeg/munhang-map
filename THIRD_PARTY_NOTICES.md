@@ -4,6 +4,12 @@
 
 ## PDF equation-character recovery
 
+### PDF character maps
+
+The local renderer includes the PDF.js distribution's Adobe character maps in `pdf-cmaps/` for reading encoded text offline. Copyright 1990–2009 Adobe Systems Incorporated. The complete upstream copyright notice, redistribution conditions and disclaimer are included in `pdf-cmaps/LICENSE` alongside the maps. [PDF.js](https://github.com/mozilla/pdf.js)
+
+### Embedded equation glyphs
+
 - `lib/pdf-text.ts` uses the PDF's font name, private-use code and a verified glyph-outline fingerprint to recover a bounded set of characters.
 - HyhwpEQ font software and outlines are **not bundled or redistributed**. Only semantic character values and check fingerprints are included. Embedded data is read in memory from a user-supplied PDF and released with that PDF.
 - Background reference on font-version differences: [이승준, 한글 수식 커스텀 폰트 만들기](https://leesj.me/hwp-custom-equation/). No code or font files were copied from this reference. The checks and character values were independently implemented and visually verified using the supplied PDF.

@@ -1,4 +1,5 @@
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
+import { pdfCMapOptions } from './pdf-resources';
 import type { CaptureBox } from './pdf-layout';
 import type { QuestionCapture } from './question-capture';
 import { blobToDataUrl, withPngDpi } from './png-density';
@@ -129,7 +130,7 @@ export function createPdfCaptureRenderer(pdf: PDFDocumentProxy) {
 export async function openPdfCaptureRenderer(file: File) {
   const pdfjs = await import('pdfjs-dist');
   pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
-  const loading = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+  const loading = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), ...pdfCMapOptions });
   try {
     return createPdfCaptureRenderer(await loading.promise);
   } catch (error) {

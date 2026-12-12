@@ -3,6 +3,7 @@ require('./load-typescript.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const path = require('node:path');
 const katex = require('katex');
 const { reconstructMathRuns } = require('../lib/pdf-math-layout.ts');
 const { extractPositionedText } = require('../lib/pdf-text.ts');
@@ -144,13 +145,25 @@ test('provided physics I PDF: local glyph extraction recovers the six q6 left-in
   skip: !process.env.MUNHANG_SAMPLE_PRESCRIPT,
 }, async () => {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  const pdf = await pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(process.env.MUNHANG_SAMPLE_PRESCRIPT)), fontExtraProperties: true }).promise;
+  const { pdfCMapOptions } = require('../lib/pdf-resources.ts');
+  const packageRoot = path.dirname(require.resolve('pdfjs-dist/package.json'));
+  const pdf = await pdfjs.getDocument({
+    ...pdfCMapOptions,
+    cMapUrl: path.join(packageRoot, 'cmaps') + path.sep,
+    data: new Uint8Array(fs.readFileSync(process.env.MUNHANG_SAMPLE_PRESCRIPT)),
+    fontExtraProperties: true,
+  }).promise;
   try {
     const page = await pdf.getPage(1), viewport = page.getViewport({ scale: 1 });
     const [content, operators] = await Promise.all([page.getTextContent(), page.getOperatorList()]);
+    const copyrightLine = '이 문제지에 관한 저작권은 한국교육과정평가원에 있습니다.';
+    assert.equal(content.items.filter(item => item.str === copyrightLine).length, 1,
+      'the original page footer must be decoded from the Korean character map');
     const rules = pdfRules(operators, pdfjs.OPS, viewport.transform);
     const result = extractPositionedText(content.items, viewport.transform, operators, pdfjs.OPS, id => page.commonObjs.get(id), rules);
-    const question = locateQuestions([layoutPage(result.items, viewport.width, viewport.height, 1)]).find(q => q.number === 6);
+    const questions = locateQuestions([layoutPage(result.items, viewport.width, viewport.height, 1)]);
+    for (const item of questions) assert.doesNotMatch(item.text, /저작권|한국교육과정평가원/);
+    const question = questions.find(q => q.number === 6);
     assert.ok(question);
     // Ignore only transparent letter-font wrappers for this semantic assertion;
     // every original isotope mass/atomic number and reaction energy stays exact.

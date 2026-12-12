@@ -61,12 +61,22 @@ jobs:
               '문항맵-로컬/renderer/index.html',
               '문항맵-로컬/renderer/data/achievement-standards.csv',
               '문항맵-로컬/renderer/pdf.worker.min.mjs',
+              '문항맵-로컬/renderer/pdf-cmaps/LICENSE',
+              '문항맵-로컬/renderer/pdf-cmaps/Adobe-Korea1-UCS2.bcmap',
+              '문항맵-로컬/renderer/pdf-cmaps/UniKS-UTF16-H.bcmap',
               '문항맵-로컬/renderer/hwpx-template/Contents/header.xml',
               '문항맵-로컬/renderer/hwpx-template/Contents/section0.xml',
           ]
           missing = [name for name in required if name not in names]
           if missing:
               sys.exit('배포본에 빠진 파일: ' + ', '.join(missing))
+
+          from pathlib import Path
+          cmap_dir = Path('node_modules/pdfjs-dist/cmaps')
+          for source in [*cmap_dir.glob('*.bcmap'), cmap_dir / 'LICENSE']:
+              entry = '문항맵-로컬/renderer/pdf-cmaps/' + source.name
+              if entry not in names or z.read(entry) != source.read_bytes():
+                  sys.exit('PDF 문자 대응표 또는 라이선스가 설치본과 다릅니다: ' + entry)
 
           # 키·개인 자료가 섞이지 않았는지 확인합니다.
           import re

@@ -1,4 +1,5 @@
 import { parseAnswerKeyPages, parseAnswerKeyText } from './answer-key';
+import { pdfCMapOptions } from './pdf-resources';
 import { countUnresolvedGlyphs, extractPositionedText } from './pdf-text';
 
 /** Read only the selected local file. Never send answers to a recognition API. */
@@ -21,7 +22,7 @@ export async function readAnswerFile(file: File, progress?: (message: string) =>
   if (extension !== 'pdf') throw new Error('정답 파일은 PDF·HWPX·UTF-8 TXT/CSV를 지원합니다.');
   const pdfjs = await import('pdfjs-dist');
   pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
-  const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), fontExtraProperties: true }).promise;
+  const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), ...pdfCMapOptions, fontExtraProperties: true }).promise;
   try {
     if (pdf.numPages > 100) throw new Error('정답 PDF는 100쪽 이하로 나누어 선택하세요.');
     const pages = [];

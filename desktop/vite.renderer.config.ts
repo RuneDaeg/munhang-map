@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/postcss';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
+import { pdfCMapAssets } from '../scripts/pdf-cmap-assets';
 
 const desktopDir = path.dirname(fileURLToPath(import.meta.url));
 const projectDir = path.dirname(desktopDir);
@@ -21,7 +22,7 @@ export default defineConfig({
       plugins: [tailwindcss()],
     },
   },
-  plugins: [react()],
+  plugins: [react(), pdfCMapAssets()],
   build: {
     outDir: path.join(desktopDir, 'renderer-dist'),
     emptyOutDir: true,
